@@ -1,0 +1,147 @@
+package app.nazori.engine
+
+import app.nazori.engine.Fixture.trace
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class ComposerTest {
+    @get:Rule val folder = TemporaryFolder()
+    private val engine = Fixture.engine()
+    private val editor = Fixture.FakeEditor()
+    private val composer = Composer(engine, editor)
+
+    private fun type(s: String) = s.forEach { if (it == ' ') composer.space() else composer.letter(it) }
+    private fun swipe(letters: String, shift: Boolean = false) = composer.trace(engine.trace(letters, composer.context()), shift)
+
+    @Test fun convertsWhileTyping() {
+        type("kyouha")
+        assertEquals("今日は", editor.composing)
+        composer.commit()
+        assertEquals("今日は", editor.committed.toString())
+        assertTrue(composer.isEmpty)
+    }
+
+    @Test fun spaceStaysASpaceInEnglish() {
+        type("I want to go")
+        assertEquals("I want to go", editor.composing)
+    }
+
+    @Test fun spaceChoosesTheNextCandidateInJapanese() {
+        type("kyou ")
+        assertEquals("今日", editor.composing)
+        type(" ")
+        assertEquals(composer.candidates[1].text, editor.composing)
+        composer.backspace()
+        assertEquals("今日", editor.composing)
+    }
+
+    @Test fun tracesJoinIntoOneSentence() {
+        swipe("kyouha"); swipe("gakoni".replace("gako", "gakou")); swipe("ikimashita")
+        assertEquals("今日は学校に行きました", editor.composing)
+        composer.backspace()
+        assertEquals("今日は学校に", editor.composing)
+    }
+
+    @Test fun englishTracesGetSpaces() {
+        swipe("helo", shift = true); swipe("park")
+        assertEquals("Hello park", editor.composing)
+        composer.commit()
+        swipe("meting")
+        assertEquals(" meeting", editor.composing)
+    }
+
+    @Test fun punctuationFollowsStyleAndLanguage() {
+        type("kyou"); composer.punctuate(',')
+        composer.punctuation = PunctuationStyle.JAPANESE
+        type("kyou"); composer.punctuate('.')
+        assertEquals("今日，今日。", editor.committed.toString())
+        type("hello"); composer.punctuate('.')
+        assertEquals("今日，今日。hello.", editor.committed.toString())
+    }
+
+    @Test fun learnsPickedWords() {
+        type("kyou")
+        composer.pick(composer.candidates.indexOfFirst { it.text == "京" })
+        assertEquals("京", editor.composing)
+        composer.commit()
+        repeat(2) { type("kyou"); composer.pick(composer.candidates.indexOfFirst { it.text == "京" }); composer.commit() }
+        type("kyou")
+        assertEquals("京", editor.composing)
+    }
+
+    @Test fun doesNotLearnWhenAskedNotTo() {
+        composer.learns = false
+        repeat(5) { type("kyou"); composer.pick(composer.candidates.indexOfFirst { it.text == "京" }); composer.commit() }
+        type("kyou")
+        assertEquals("今日", editor.composing)
+    }
+
+    @Test fun otherReadingsOfATraceAreOffered() {
+        swipe("same")
+        val now = editor.composing
+        val other = composer.candidates.indexOfFirst { it.text != now && (it.text == "same" || it.text == "鮫") }
+        assertTrue(composer.candidates.map { it.text }.toString(), other >= 0)
+        val text = composer.candidates[other].text
+        composer.pick(other)
+        assertEquals(text, editor.composing)
+    }
+
+    @Test fun userWordsWorkForTypingAndTracing() {
+        engine.configure(listOf(UserWord.of("ナゾリ", "なぞりIME")!!, UserWord.of("addr", "a@example.com")!!), emptyList())
+        type("nazori")
+        assertEquals("なぞりIME", editor.composing)
+        composer.commit()
+        type("addr")
+        assertEquals("a@example.com", editor.composing)
+        composer.commit()
+        assertEquals("なぞり", engine.trace("nazori").first().text)
+        assertEquals("a@example.com", engine.trace("adr").first().text)
+        engine.configure(emptyList(), emptyList())
+        type("nazori")
+        assertFalse(editor.composing == "なぞりIME")
+    }
+
+    @Test fun genresChangeTheChoice() {
+        engine.configure(emptyList(), listOf(Genre.parse("test", sequenceOf("# note", "きょう\t京\t4000", "ほげ\tHOGE\t1000", "bad"))))
+        type("kyou")
+        assertEquals("京", editor.composing)
+        composer.commit()
+        type("hoge")
+        assertEquals("HOGE", editor.composing)
+    }
+
+    @Test fun longInputIsCommittedFromTheFront() {
+        repeat(8) { type("kyouhagakkouni") }
+        assertTrue(editor.committed.isNotEmpty())
+        composer.commit()
+        assertEquals("今日は学校に".repeat(8), editor.committed.toString())
+    }
+
+    @Test fun focusMovesToAnotherSegment() {
+        type("kyouhagakkouni")
+        assertEquals("学校に", editor.active)
+        composer.focus(0)
+        assertEquals("今日は", editor.active)
+        composer.pick(composer.candidates.indexOfFirst { it.text == "京は" })
+        assertEquals("京は学校に", editor.composing)
+    }
+
+    @Test fun userWordsAndHistoryAreSaved() {
+        val f = folder.newFile("user.tsv")
+        UserWords(f).apply { add(UserWord.of("よみ", "語")!!); add(UserWord.of("けす", "消")!!); remove(UserWord.of("けす", "消")!!) }
+        assertEquals(listOf(UserWord("よみ", "語")), UserWords(f).all())
+        val h = folder.newFile("history.tsv")
+        History(h).apply { record("よみ", "語"); record("よみ", "語"); save() }
+        assertEquals(2, History(h).entries()["よみ" to "語"])
+    }
+
+    @Test fun rejectsBadUserWords() {
+        assertEquals(null, UserWord.of("", "x"))
+        assertEquals(null, UserWord.of("漢字", "x"))
+        assertEquals(null, UserWord.of("よみ", " "))
+    }
+}
