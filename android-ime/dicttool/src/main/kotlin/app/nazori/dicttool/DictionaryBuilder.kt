@@ -31,7 +31,9 @@ class DictionaryBuilder(private val source: File, private val extraEnglish: File
     private fun idOf(vararg feature: String): Int = checkNotNull(findId(*feature)) { "no part of speech ${feature.toList()}" }
 
     private val noun = idOf("名詞", "一般")
-    private val english = idOf("名詞", "サ変接続")
+    private val action = idOf("名詞", "サ変接続")
+    /** English words join する as well. */
+    private val english = action
     private val attaches = BooleanArray(parts.size)
     private val follows = BooleanArray(parts.size)
     private val suru = BooleanArray(parts.size)
@@ -114,20 +116,38 @@ class DictionaryBuilder(private val source: File, private val extraEnglish: File
         }
     }
 
-    /** Each line is `reading<TAB>surface<TAB>cost`. A word that is already there only gets the new cost. */
+    /** One form of a word that changes its ending: what comes after the stem, and how much rarer it is than the plain form. */
+    private class Form(val ending: String, val name: String, val more: Int)
+
+    private class Extra(val reading: String, val surface: String, val cost: Int, val part: Int)
+
+    /** `reading<TAB>surface<TAB>cost`, and for a word with [Form]s the kind of word. */
+    private fun extraWords(line: String): List<Extra> {
+        val p = line.split('\t')
+        val kind = p.getOrNull(3) ?: return listOf(Extra(p[0], p[1], p[2].toInt(), noun))
+        // A noun that する follows, such as リセマラ.
+        if (kind == "する") return listOf(Extra(p[0], p[1], p[2].toInt(), action))
+        val (feature, forms) = checkNotNull(FORMS[kind]) { "unknown kind of word in: $line" }
+        return forms.map { f ->
+            Extra(p[0].dropLast(1) + f.ending, p[1].dropLast(1) + f.ending, p[2].toInt() + f.more, idOf(*feature.toTypedArray(), f.name, "*"))
+        }
+    }
+
+    /** A word that is already there only gets the new cost. */
     private fun addExtra(words: MutableList<JaWord>) {
-        val extra = extraJapanese?.readLines().orEmpty().filter { it.isNotBlank() && !it.startsWith("#") }.map { it.split('\t') }
+        val extra = extraJapanese?.readLines().orEmpty().filter { it.isNotBlank() && !it.startsWith("#") }.flatMap(::extraWords)
         if (extra.isEmpty()) return
-        val keys = extra.mapTo(HashSet()) { it[0] to it[1] }
+        val keys = extra.mapTo(HashSet()) { it.reading to it.surface }
         val best = HashMap<Pair<String, String>, Int>()
         for ((i, w) in words.withIndex()) {
             val k = w.reading to w.surface
             if (k in keys && (best[k]?.let { words[it].cost > w.cost } ?: true)) best[k] = i
         }
-        for ((reading, surface, cost) in extra) {
-            val i = best[reading to surface]
-            if (i == null) words.add(JaWord(reading, noun, noun, cost.toInt(), surface))
-            else words[i] = words[i].let { JaWord(it.reading, it.lid, it.rid, cost.toInt(), it.surface) }
+        for (e in extra) {
+            // Two forms with the same letters are two words, because they connect to different endings.
+            val i = if (e.part == noun) best[e.reading to e.surface] else null
+            if (i == null) words.add(JaWord(e.reading, e.part, e.part, e.cost, e.surface))
+            else words[i] = words[i].let { JaWord(it.reading, it.lid, it.rid, e.cost, it.surface) }
         }
     }
 
@@ -173,6 +193,15 @@ class DictionaryBuilder(private val source: File, private val extraEnglish: File
     }
 
     companion object {
+        private val FORMS = mapOf(
+            "形" to (listOf("形容詞", "自立", "*", "*", "形容詞・アウオ段") to listOf(
+                Form("い", "基本形", 0), Form("かっ", "連用タ接続", 0), Form("く", "連用テ接続", 700), Form("けれ", "仮定形", 1300), Form("", "ガル接続", 500),
+            )),
+            "る" to (listOf("動詞", "自立", "*", "*", "五段動詞") to listOf(
+                Form("る", "基本形", 0), Form("っ", "連用タ接続", 0), Form("り", "連用形", 300), Form("ら", "未然形", 300),
+                Form("れ", "仮定形", 600), Form("れ", "命令ｅ", 600), Form("ろ", "未然ウ接続", 600),
+            )),
+        )
         private const val SINGLE_KANJI_COST = 12000
         /** 三時 comes before 3時. */
         private const val DIGITS_COST = 300

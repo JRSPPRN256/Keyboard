@@ -113,6 +113,57 @@ class ComposerTest {
         assertFalse(editor.composing == "なぞりIME")
     }
 
+    @Test fun everydayWordsStayAheadOfUserWords() {
+        val word = UserWord.of("きょう", "KYO☆")!!
+        engine.configure(listOf(word), emptyList())
+        type("kyou")
+        assertEquals("今日", editor.composing)
+        assertEquals("KYO☆", composer.candidates[1].text)
+        composer.pick(1)
+        composer.commit()
+        type("kyou")
+        assertEquals("after picking it once", "KYO☆", editor.composing)
+    }
+
+    @Test fun wordsRegisteredByHandComeFirst() {
+        val word = UserWord.of("きょう", "KYO☆")!!
+        engine.prefer(word)
+        engine.configure(listOf(word), emptyList())
+        type("kyou")
+        assertEquals("KYO☆", editor.composing)
+    }
+
+    @Test fun readingFieldsAreNotConverted() {
+        composer.readingOnly = true
+        type("kyouha")
+        assertEquals("きょうは", editor.composing)
+        assertEquals(listOf("きょうは", "kyouha"), composer.candidates.map { it.text })
+        type(" ")
+        composer.space()
+        assertEquals("kyouha", editor.composing)
+        composer.commit()
+        type("gakkou")
+        composer.commit()
+        swipe("ikimashita")
+        assertEquals("いきました", editor.composing)
+        composer.commit()
+        assertEquals("kyouhaがっこういきました", editor.committed.toString())
+    }
+
+    @Test fun tellsTheReadingToRegister() {
+        type("kyouhagakkou")
+        assertEquals("がっこう", composer.activeReading)
+        composer.clear()
+        type("nazori")
+        assertEquals("なぞり", composer.activeReading)
+        composer.clear()
+        type("hello")
+        assertEquals("hello", composer.activeReading)
+        composer.clear()
+        swipe("park")
+        assertEquals("park", composer.activeReading)
+    }
+
     @Test fun genresChangeTheChoice() {
         engine.configure(emptyList(), listOf(Genre.parse("test", sequenceOf("# note", "きょう\t京\t4000", "ほげ\tHOGE\t1000", "bad"))))
         type("kyou")
@@ -145,6 +196,19 @@ class ComposerTest {
         val h = folder.newFile("history.tsv")
         History(h).apply { record("よみ", "語"); record("よみ", "語"); save() }
         assertEquals(2, History(h).entries()["よみ" to "語"])
+    }
+
+    @Test fun changesUserWords() {
+        val f = folder.newFile("changed.tsv")
+        val words = UserWords(f)
+        val a = UserWord.of("えー", "A")!!
+        val b = UserWord.of("びー", "B")!!
+        assertEquals(2, words.addAll(listOf(a, b)))
+        assertEquals("only new words count", 1, words.addAll(listOf(b, UserWord.of("しー", "C")!!)))
+        words.replace(a, UserWord.of("えー", "AA")!!)
+        assertEquals(listOf("AA", "C", "B"), UserWords(f).all().map { it.surface })
+        words.clear()
+        assertTrue(UserWords(f).all().isEmpty())
     }
 
     @Test fun rejectsBadUserWords() {

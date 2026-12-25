@@ -6,14 +6,16 @@ import app.nazori.engine.Engine
 import app.nazori.engine.EngineData
 import app.nazori.engine.Genre
 import app.nazori.engine.Kana
+import app.nazori.engine.UserWord
 import java.io.File
 
 /**
  * Types the readings of a corpus as romaji and compares the first result with the original text.
  * The genre words come from the first four fifths of each file, and only the last fifth is scored.
  * To look for mistakes to fix, score the first four fifths instead, without genres.
+ * With [words], it shows what a user dictionary does to ordinary text.
  */
-class CorpusEvaluation(private val data: EngineData, private val corpus: File) {
+class CorpusEvaluation(private val data: EngineData, private val corpus: File, private val words: List<UserWord> = emptyList()) {
     class Clause(val typed: String, val expected: String)
 
     private class Tally { var clauses = 0; var exact = 0; var pickable = 0; var letters = 0; var wrong = 0; var language = 0 }
@@ -38,7 +40,7 @@ class CorpusEvaluation(private val data: EngineData, private val corpus: File) {
             val own = genres.filter { name == "ja_${it.id}.tsv" }
             val setups = listOf("なし" to emptyList<Genre>()) + if (development) emptyList() else (if (own.isEmpty()) emptyList() else listOf("このジャンルだけ" to own)) + listOf("すべて" to genres)
             for ((label, chosen) in setups) {
-                val engine = Engine(data).also { it.configure(emptyList(), chosen) }
+                val engine = Engine(data).also { it.configure(words, chosen) }
                 val t = Tally()
                 for (c in clauses) {
                     val input = typed(c.typed)

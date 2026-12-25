@@ -47,6 +47,9 @@ class Composer(private val engine: Engine, private val editor: Editor) {
     /** Off for fields that ask not to be learned from. */
     var learns = true
 
+    /** On for a field that takes the reading of a word: kana stay kana, and the letters as typed are the only other choice. */
+    var readingOnly = false
+
     private val pieces = ArrayList<Piece>()
     private val pins = ArrayList<Pin>()
     private var input = ConverterInput(emptyList())
@@ -61,6 +64,15 @@ class Composer(private val engine: Engine, private val editor: Editor) {
     val isEmpty: Boolean get() = pieces.isEmpty()
     val candidates: List<Choice> get() = choices
     val composing: String get() = conversion.surface
+
+    /** Reading of the part being chosen, as it would be registered for a new word. */
+    val activeReading: String get() {
+        val s = conversion.segments.getOrNull(active) ?: return ""
+        val typed = input.text.substring(s.start, s.end).lowercase()
+        // A Japanese name that is in no dictionary is also taken for English, so that alone does not decide it.
+        if (s.lang == Lang.EN && engine.isEnglish(typed)) return typed
+        return Romaji.toKana(typed).takeIf { it.all(Kana::isKana) } ?: typed
+    }
 
     /** Language of the text just before the next input. */
     fun context(): Lang {
@@ -90,6 +102,11 @@ class Composer(private val engine: Engine, private val editor: Editor) {
 
     /** Adds the best of [guesses], which come from [Engine.decode]. [shift] capitalises an English word. */
     fun trace(guesses: List<SwipeGuess>, shift: Boolean = false) {
+        if (readingOnly) {
+            pieces.add(piece(guesses.firstOrNull { it.lang == Lang.JA } ?: return, guesses.filter { it.lang == Lang.JA }, false))
+            update()
+            return
+        }
         val g = guesses.firstOrNull() ?: return
         if (g.lang == Lang.EN && needsSpace()) pieces.add(Piece(" ", SpanKind.LITERAL))
         pieces.add(piece(g, guesses, shift))
@@ -213,8 +230,16 @@ class Composer(private val engine: Engine, private val editor: Editor) {
 
     private fun convert() {
         input = ConverterInput(pieces.map { Span(it.text, it.kind) }, pins.toList(), editorContext())
-        conversion = engine.convert(input)
+        conversion = if (readingOnly) asReading() else engine.convert(input)
     }
+
+    private fun asReading(): Conversion {
+        val c = pins.lastOrNull()?.choice?.takeIf { it.lang == Lang.EN }?.let { letters() } ?: kana()
+        return Conversion(listOf(Segment(listOf(Token(0, input.text.length, c.surface, c.reading, c.lang, 0, 0)))), 0)
+    }
+
+    private fun kana() = Romaji.toKana(input.text.lowercase()).let { Candidate(it, it, Lang.JA) }
+    private fun letters() = input.text.lowercase().let { Candidate(it, it, Lang.EN) }
 
     /** After the input changed: convert again and offer choices for the last segment. */
     private fun update() {
@@ -264,7 +289,8 @@ class Composer(private val engine: Engine, private val editor: Editor) {
     private fun refreshChoices() {
         val segment = conversion.segments.getOrNull(active)
         if (segment == null) { choices = emptyList(); return }
-        val writes = engine.candidates(input, conversion, active).map { Choice(it.surface, Pick.Write(it)) }
+        val ways = if (readingOnly) listOf(kana(), letters()) else engine.candidates(input, conversion, active)
+        val writes = ways.map { Choice(it.surface, Pick.Write(it)) }
         val last = pieces.last()
         val retraces = if (active == conversion.segments.lastIndex || segment.end == input.text.length) {
             last.guesses.filter { !it.text.equals(last.text, ignoreCase = true) }
@@ -277,7 +303,7 @@ class Composer(private val engine: Engine, private val editor: Editor) {
 
     /** How a guess would look when converted on its own. */
     private fun preview(g: SwipeGuess): String =
-        if (g.lang == Lang.EN) g.text
+        if (g.lang == Lang.EN || readingOnly) g.text
         else engine.convert(ConverterInput(listOf(Span(g.text, SpanKind.JA)))).surface
 
     private fun show() {

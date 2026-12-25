@@ -1,6 +1,7 @@
 package app.nazori.engine
 
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 
 /** The dictionary files, as made by `dicttool`. */
 class EngineData(
@@ -22,10 +23,17 @@ class Engine(data: EngineData, private val history: History = History(null)) {
     private val traceFunctional = LetterTrie(data.traceFunctional)
     private val traceEnglish = LetterTrie(data.traceEnglish)
 
-    private var user: List<UserWord> = emptyList()
+    private var user: Set<UserWord> = emptySet()
     private var genres: List<Genre> = emptyList()
 
-    private var japaneseBonus = IntIntMap()
+    /** The conversion of the general dictionary alone. */
+    private val plain = Converter(grammar, listOf(system), listOf(english))
+    private val usual = ConcurrentHashMap<String, Int>()
+
+    /** Words of the user and of the genres that the general dictionary does not have. */
+    private var extra: JaDictionary? = null
+    /** For the entries of [system] and of [extra]. */
+    private var japaneseBonus = arrayOf(IntIntMap(), IntIntMap())
     private var englishBonus = HashMap<String, Int>()
     private var traceBonus = HashMap<String, Int>()
 
@@ -35,13 +43,16 @@ class Engine(data: EngineData, private val history: History = History(null)) {
     init { rebuild() }
 
     fun configure(user: List<UserWord>, genres: List<Genre>) {
-        this.user = user
+        this.user = user.toSet()
         this.genres = genres
         rebuild()
     }
 
+    /** Does the slow part of [configure] for many new words. May run on another thread. */
+    fun prepare(words: List<UserWord>) = words.forEach { if (!it.isEnglish) usualCost(it.reading) }
+
     private fun rebuild() {
-        japaneseBonus = IntIntMap()
+        japaneseBonus = arrayOf(IntIntMap(), IntIntMap())
         englishBonus = HashMap()
         traceBonus = HashMap()
         val extraJa = ArrayList<JaWord>()
@@ -58,7 +69,9 @@ class Engine(data: EngineData, private val history: History = History(null)) {
             traceEn.add(TraceWord(EnDictionary.mergeRuns(letters), surface, grammar.english, grammar.english, cost))
         }
         for (w in user) {
-            if (w.isEnglish) english(w.reading, w.surface, USER_COST) else japanese(w.reading, w.surface, USER_COST)
+            if (w.isEnglish) { english(w.reading, w.surface, USER_ENGLISH_COST); continue }
+            val e = entry(system, w.reading, w.surface)
+            if (e >= 0) japaneseBonus[0][e] = USER_BONUS else japanese(w.reading, w.surface, userCost(w.reading))
         }
         for (g in genres) for (w in g.words) {
             if (w.isEnglish) {
@@ -66,18 +79,19 @@ class Engine(data: EngineData, private val history: History = History(null)) {
                 else english(w.reading, w.surface, NEW_WORD_COST - w.bonus)
                 traceBonus.merge(w.surface, w.bonus, ::maxOf)
             } else {
-                val e = entry(w.reading, w.surface)
-                if (e >= 0) japaneseBonus[e] = maxOf(japaneseBonus[e], w.bonus)
+                val e = entry(system, w.reading, w.surface)
+                if (e >= 0) japaneseBonus[0][e] = maxOf(japaneseBonus[0][e], w.bonus)
                 else japanese(w.reading, w.surface, NEW_WORD_COST - w.bonus)
                 traceBonus.merge(w.reading, w.bonus, ::maxOf)
             }
         }
+        extra = if (extraJa.isEmpty()) null else JaDictionary(JaDictionary.build(extraJa))
         for ((k, n) in history.entries()) learn(k.first, k.second, n)
 
-        val ja = listOf(system) + if (extraJa.isEmpty()) emptyList() else listOf(JaDictionary(JaDictionary.build(extraJa)))
+        val ja = listOfNotNull(system, extra)
         val en = listOf(english) + if (extraEn.isEmpty()) emptyList() else listOf(EnDictionary(LetterTrie.build(extraEn)))
         converter = Converter(grammar, ja, en, object : Converter.Bonus {
-            override fun japanese(dictionary: Int, entry: Int) = if (dictionary == 0) japaneseBonus[entry] else 0
+            override fun japanese(dictionary: Int, entry: Int) = japaneseBonus[dictionary][entry]
             override fun english(key: String) = englishBonus[key] ?: 0
         })
         decoder = SwipeDecoder(
@@ -88,12 +102,26 @@ class Engine(data: EngineData, private val history: History = History(null)) {
         )
     }
 
-    /** Entry of the system dictionary for this reading and surface, or -1. */
-    private fun entry(reading: String, surface: String): Int {
-        val r = system.find(reading)
+    /** Entry of [dictionary] for this reading and surface, or -1. */
+    private fun entry(dictionary: JaDictionary, reading: String, surface: String): Int {
+        val r = dictionary.find(reading)
         if (r < 0) return -1
-        for (e in system.entryStart(r) until system.entryStart(r + 1)) if (system.surface(r, e) == surface) return e
+        for (e in dictionary.entryStart(r) until dictionary.entryStart(r + 1)) if (dictionary.surface(r, e) == surface) return e
         return -1
+    }
+
+    /**
+     * What a word of the user costs. When its reading is also everyday Japanese, such as くわしく, that stays first
+     * and the word comes after it, until the user picks the word. Otherwise the word comes first.
+     */
+    private fun userCost(reading: String): Int {
+        val usual = usualCost(reading)
+        return if (usual < EVERYDAY) maxOf(USER_COST, usual + BEHIND) else USER_COST
+    }
+
+    /** What a noun may cost to be as likely for [reading] as the result of the general dictionary. */
+    private fun usualCost(reading: String): Int = usual.getOrPut(reading) {
+        plain.convert(ConverterInput(listOf(Span(reading, SpanKind.JA)))).cost - grammar.cost(0, grammar.noun) - grammar.cost(grammar.noun, 0)
     }
 
     private fun learn(reading: String, surface: String, count: Int) {
@@ -103,8 +131,14 @@ class Engine(data: EngineData, private val history: History = History(null)) {
             traceBonus.merge(surface, bonus, ::maxOf)
             return
         }
-        val e = entry(reading, surface)
-        if (e >= 0) japaneseBonus[e] = maxOf(japaneseBonus[e], bonus)
+        // For a word of the user, one choice is enough: it also makes up for what the word costs more than the usual one.
+        val registered = UserWord(reading, surface) in user
+        for ((d, dictionary) in listOfNotNull(system, extra).withIndex()) {
+            val e = entry(dictionary, reading, surface)
+            if (e < 0) continue
+            val all = if (registered) bonus + maxOf(0, dictionary.cost(e) - usualCost(reading)) else bonus
+            japaneseBonus[d][e] = maxOf(japaneseBonus[d][e], all)
+        }
         traceBonus.merge(reading, bonus, ::maxOf)
     }
 
@@ -115,9 +149,18 @@ class Engine(data: EngineData, private val history: History = History(null)) {
         learn(token.reading, token.surface, history.entries()[token.reading to token.surface] ?: 1)
     }
 
+    /** Puts [word] first for its reading, as if it had been picked. Used for a word that was registered by hand. */
+    fun prefer(word: UserWord) {
+        history.record(word.reading, word.surface)
+        history.save()
+    }
+
     fun saveHistory() = history.save()
 
     fun clearHistory() { history.clear(); rebuild() }
+
+    /** Whether [word], in lower case, is in the general English dictionary. */
+    fun isEnglish(word: String): Boolean = word.all { it in 'a'..'z' } && english.find(word) >= 0
 
     fun convert(input: ConverterInput): Conversion = converter.convert(input)
 
@@ -128,7 +171,11 @@ class Engine(data: EngineData, private val history: History = History(null)) {
         decoder.decode(xs, ys, count, keys, context) { _, text -> (traceBonus[text] ?: 0) / 500f * 0.8f }
 
     companion object {
-        private const val USER_COST = 2500
+        private const val USER_ENGLISH_COST = 2500
+        private const val USER_COST = 5000
+        private const val USER_BONUS = 1000
+        private const val EVERYDAY = 5500
+        private const val BEHIND = 100
         private const val NEW_WORD_COST = 8000
     }
 }

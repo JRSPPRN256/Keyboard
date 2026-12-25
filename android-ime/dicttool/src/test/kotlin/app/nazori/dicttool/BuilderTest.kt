@@ -22,7 +22,7 @@ class BuilderTest {
         val features = listOf(
             "BOS/EOS,*,*,*,*,*,*", "名詞,一般,*,*,*,*,*", "助詞,格助詞,一般,*,*,*,で", "名詞,数,*,*,*,*,*", "記号,一般,*,*,*,*,*", "接頭詞,名詞接続,*,*,*,*,*",
             "名詞,サ変接続,*,*,*,*,*", "名詞,数,漢数字,*,*,*,*", "名詞,接尾,助数詞,*,*,*,*",
-        )
+        ) + listOf("基本形", "連用タ接続", "連用テ接続", "仮定形", "ガル接続").map { "形容詞,自立,*,*,形容詞・アウオ段,$it,*" }
         File(src, "id.def").writeText(features.withIndex().joinToString("\n") { (i, f) -> "$i $f" })
         val n = features.size
         File(src, "connection_single_column.txt").writeText("$n\n" + (0 until n * n).joinToString("\n") { if (it / n == 1 && it % n == 2) "100" else "1000" } + "\n")
@@ -34,7 +34,7 @@ class BuilderTest {
         GZIPOutputStream(File(src, "en_wordlist.combined.gz").outputStream()).writer().use {
             it.write("dictionary=main:en,locale=en\n word=Google,f=160,flags=,originalFreq=160\n word=the,f=222,flags=\n  bigram=x,f=1\n word=bad,f=100,flags=,possibly_offensive=true\n word=zero,f=0\n")
         }
-        val extra = File(src, "extra-ja.tsv").apply { writeText("# note\nさむね\tサムネ\t5000\nけんさく\t検索\t100\n") }
+        val extra = File(src, "extra-ja.tsv").apply { writeText("# note\nさむね\tサムネ\t5000\nけんさく\t検索\t100\nめたい\tメタい\t5000\t形\n") }
         return folder.newFolder("out").also { DictionaryBuilder(src, extraJapanese = extra).writeTo(it) }
     }
 
@@ -63,6 +63,11 @@ class BuilderTest {
         val kensaku = dict.find("けんさく")
         assertEquals("a known word only gets the new cost", 1, dict.entryStart(kensaku + 1) - dict.entryStart(kensaku))
         assertEquals(100, dict.cost(dict.entryStart(kensaku)))
+    }
+
+    @Test fun addsTheFormsOfAWord() {
+        val engine = Engine(Dictionaries.load(build()))
+        for ((typed, surface) in listOf("metai" to "メタい", "metaku" to "メタく", "metakere" to "メタけれ")) assertEquals(surface, first(engine, typed))
     }
 
     @Test fun countersChangeTheirSound() {
