@@ -30,6 +30,14 @@ class ComposerTest {
         assertEquals("I want to go", editor.composing)
     }
 
+    @Test fun digitsFollowTheTextAroundThem() {
+        type("I want 3 ")
+        assertEquals("I want 3 ", editor.composing)
+        composer.commit()
+        type("kyouha3gatsu")
+        assertEquals("今日は3月", editor.composing)
+    }
+
     @Test fun spaceChoosesTheNextCandidateInJapanese() {
         type("kyou ")
         assertEquals("今日", editor.composing)

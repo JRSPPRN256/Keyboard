@@ -113,8 +113,10 @@ class Composer(private val engine: Engine, private val editor: Editor) {
         if (selected < 0 && endsInEnglish()) {
             pieces.add(Piece(" ", SpanKind.LITERAL))
             update()
-        } else if (choices.isNotEmpty()) {
+        } else if (choices.size > 1) {
             select((selected + 1) % choices.size)
+        } else {
+            commit()
         }
         return true
     }
@@ -124,7 +126,8 @@ class Composer(private val engine: Engine, private val editor: Editor) {
         return when (last.lang) {
             Lang.EN -> last.tokens.last().lang != Lang.JA
             Lang.JA -> false
-            Lang.OTHER -> last.surface.last().isDigit().not()
+            // Digits and letters of an unfinished syllable follow the text before them.
+            Lang.OTHER -> context() != Lang.JA
         }
     }
 
