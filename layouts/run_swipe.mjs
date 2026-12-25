@@ -2,6 +2,7 @@
 //   node layouts/run_swipe.mjs search --corpus <corpus_genre> --dictionary <dict-src>   よい配列を探す（約10分）
 //   node layouts/run_swipe.mjs near   --corpus ... --dictionary ...                     Junさんの案から数か所だけ変えた配列を探す
 //   node layouts/run_swipe.mjs rank   --corpus ... --dictionary ...                     見つけた配列を，探索用の文章で模擬して順位を付ける
+//   node layouts/run_swipe.mjs test   --corpus ... --dictionary ...                     上位の配列を，探索に使っていない文章で評価する
 // 途中の結果は --out（既定は layouts/results）の swipe_*.json に書く．
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -14,7 +15,8 @@ import { loadDictionary } from './src/dictionary.mjs';
 import { LETTERS, SWIPE } from './src/layouts.mjs';
 import { Pool } from './src/pool.mjs';
 import { RISK_MS, rivals } from './src/risk.mjs';
-import { errors, prepare, total } from './src/setup.mjs';
+import { JUN } from './src/romaji.mjs';
+import { PICK_MS, REDO_MS, difference, errors, prepare, tokenTimes, total } from './src/setup.mjs';
 import { Lexicon, geometry, speed } from './src/swipe.mjs';
 
 /** Simulated aim (key widths) and corner cutting, close to the ones in the IME's own test. */
@@ -42,7 +44,16 @@ export function swaps(rows) {
 /** Letters that are not where [from] has them. */
 export const moved = (rows, from) => [...rows.join('')].filter((c, i) => c !== from.join('')[i]).length;
 
-const stages = { search, near, rank };
+/** Layouts for the final test: the references, the best few of the ranking, and the best one for each number of swaps. */
+export function finalists(ranked, best = 3) {
+  const out = ranked.filter((l) => l.from === 'jun' || l.from === 'qwerty');
+  const rest = ranked.filter((l) => !out.includes(l));
+  const chosen = new Set(rest.slice(0, best));
+  for (const from of new Set(rest.map((l) => l.from))) if (from.startsWith('near')) chosen.add(rest.find((l) => l.from === from));
+  return [...out, ...rest.filter((l) => chosen.has(l))];
+}
+
+const stages = { search, near, rank, test };
 
 async function search({ pool, save }) {
   // Different prices for misreading give quicker or safer layouts. The middle one is the assumed cost.
@@ -99,6 +110,57 @@ async function rank({ pool, save, load, lexicon, sample, limit }) {
   }
 }
 
+/** Other assumptions about the finger. Each one is compared with the same finalists. */
+const SETTINGS = {
+  base: { label: '基本', seeds: [1, 2, 3] },
+  steady: { label: '狙いが正確（0.20）', sigma: 0.2, seeds: [1] },
+  loose: { label: '狙いが粗い（0.32）', sigma: 0.32, seeds: [1] },
+  sharp: { label: '角を丸めない', rounding: 0, seeds: [1] },
+  jun: { label: 'Junさんのローマ字', trie: 'jun', seeds: [1] },
+};
+
+/** Compares the finalists on lines that the search and the ranking have not seen. */
+async function test({ pool, save, load, tokens }) {
+  const list = finalists(load('swipe_rank'));
+  const own = list.find((l) => l.from === 'jun');
+  const times = new Map();
+  const result = { layouts: list.map(({ rows, from }) => ({ rows, from })), settings: {} };
+  for (const [name, { label, seeds, trie = 'test', ...noise }] of Object.entries(SETTINGS)) {
+    const set = tokens[trie];
+    const rows = [];
+    for (const l of list) {
+      const geo = geometry(l.rows);
+      const runs = [];
+      for (const seed of seeds) runs.push(await pool.simulate({ trie, rows: l.rows, ...NOISE, ...noise, seed }));
+      const mean = (f) => runs.reduce((a, r) => a + f(r), 0) / runs.length;
+      const ms = speed(new Lexicon(set), geo).ms;
+      const e = { first: mean((r) => errors(set, r).first), three: mean((r) => errors(set, r).three) };
+      const time = (pick, redo) => { const all = runs.map((r) => tokenTimes(set, geo, r, pick, redo)); return set.map((_, n) => all.reduce((a, t) => a + t[n], 0) / all.length); };
+      times.set(l, { normal: time(), cheap: time(PICK_MS / 2, REDO_MS / 2), dear: time(PICK_MS * 2, REDO_MS * 2) });
+      rows.push({ from: l.from, ms, ...e, total: total(ms, e) });
+    }
+    list.forEach((l, i) => {
+      const against = (key, keep = () => true, weigh = (t) => t.weight) => {
+        const at = set.flatMap((t, n) => (keep(t) ? [n] : []));
+        const [a, b] = [times.get(l)[key], times.get(own)[key]];
+        return difference(at.map((n) => ({ weight: weigh(set[n]) })), at.map((n) => a[n] - b[n]));
+      };
+      rows[i].againstJun = against('normal');
+      if (name !== 'base') return;
+      rows[i].cheap = against('cheap');
+      rows[i].dear = against('dear');
+      rows[i].evenGenres = against('normal', undefined, (t) => t.weight / set.filter((u) => u.file === t.file).reduce((a, u) => a + u.weight, 0));
+      rows[i].files = Object.fromEntries([...new Set(set.map((t) => t.file))].map((f) => [f, against('normal', (t) => t.file === f)]));
+      rows[i].languages = Object.fromEntries(['ja', 'en'].map((g) => [g, against('normal', (t) => t.lang === g)]));
+    });
+    result.settings[name] = { label, tokens: set.length, rows };
+    save('swipe_test', result);
+    const span = (d) => `${d.mean.toFixed(0)} [${d.low.toFixed(0)}, ${d.high.toFixed(0)}]`;
+    console.log(`\n${label}`);
+    rows.forEach((r, i) => console.log(`${r.from}\t${list[i].rows.join(' / ')}\t${r.ms.toFixed(0)}\t${(100 * r.first).toFixed(1)}\t${(100 * r.three).toFixed(1)}\t${r.total.toFixed(0)}\t${span(r.againstJun)}${r.cheap ? `\tcheap ${span(r.cheap)}\tdear ${span(r.dear)}\teven ${span(r.evenGenres)}\tja ${span(r.languages.ja)}\ten ${span(r.languages.en)}` : ''}`));
+  }
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const { values: args, positionals: [stage] } = parseArgs({
     allowPositionals: true,
@@ -111,14 +173,22 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const { files, missing } = loadCorpus(args.corpus, 'swipe');
   if (missing.length) { console.error(`コーパスがない: ${missing.join('，')}`); process.exit(1); }
   const { words, trie, search: units, sample } = prepare({ files, dictionary: loadDictionary(args.dictionary) });
+  const tokens = { test: sample.test };
+  const tries = {};
+  if (stage === 'test') {
+    const own = prepare({ files, dictionary: loadDictionary(args.dictionary, { style: JUN }), style: JUN });
+    tokens.jun = own.sample.test;
+    tries.test = { trie, tokens: tokens.test };
+    tries.jun = { trie: own.trie, tokens: tokens.jun };
+  } else tries.search = { trie, tokens: sample.search };
   const pool = new Pool({
     lexicons: { search: units.map(({ trace, weight }) => ({ trace, weight })) },
-    risks: { search: rivals({ words, trie, targets: sample.search }) },
-    tries: { search: { trie, tokens: sample.search } },
+    risks: stage === 'search' || stage === 'near' ? { search: rivals({ words, trie, targets: sample.search }) } : {},
+    tries,
   });
   const path = (name) => join(out, `${name}.json`);
   await stages[stage]({
-    pool, sample, lexicon: new Lexicon(units), limit: Number(args.limit),
+    pool, sample, tokens, lexicon: new Lexicon(units), limit: Number(args.limit),
     save: (name, data) => writeFileSync(path(name), `${JSON.stringify(data, null, 1)}\n`),
     load: (name) => (existsSync(path(name)) ? JSON.parse(readFileSync(path(name), 'utf8')) : null),
   });

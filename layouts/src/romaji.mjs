@@ -10,6 +10,11 @@ export const KUNREI = {
   し: 'si', ち: 'ti', つ: 'tu', ふ: 'hu', じ: 'zi', しゃ: 'sya', ちゃ: 'tya', じゃ: 'zya', っ: 'double', ん: 'n',
 };
 
+/** How Jun types, as recorded with the fingering tool. */
+export const JUN = {
+  し: 'si', ち: 'ti', つ: 'tsu', ふ: 'fu', じ: 'ji', しゃ: 'sya', ちゃ: 'tya', じゃ: 'ja', っ: 'double', ん: 'n',
+};
+
 const VOWELS = 'aiueo';
 
 function table(style) {

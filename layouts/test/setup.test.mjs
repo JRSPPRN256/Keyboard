@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PICK_MS, REDO_MS, errors, prepare, total, vocabulary } from '../src/setup.mjs';
+import { SWIPE } from '../src/layouts.mjs';
+import { PICK_MS, REDO_MS, difference, errors, prepare, tokenTimes, total, vocabulary } from '../src/setup.mjs';
+import { Lexicon, geometry, speed } from '../src/swipe.mjs';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 const dictionary = {
@@ -29,4 +31,15 @@ test('errors are weighted, and corrections add to the time', () => {
   near(e.first, 0.75);
   near(e.three, 0.5);
   near(total(1000, e), 1000 + 0.25 * PICK_MS + 0.5 * REDO_MS);
+});
+
+test('the times of the tokens add up to the total of the layout', () => {
+  const list = [{ trace: 'the', weight: 1 }, { trace: 'kyouha', weight: 3 }, { trace: 'neko', weight: 2 }];
+  const result = { first: [1, 0, 0], three: [1, 1, 0] };
+  const geo = geometry(SWIPE.jun.rows);
+  const { mean, low, high } = difference(list, tokenTimes(list, geo, result));
+  near(mean, total(speed(new Lexicon(list), geo).ms, errors(list, result)));
+  assert.ok(low < mean && mean < high);
+  const same = difference(list, [5, 5, 5]);
+  near(same.high - same.low, 0);
 });

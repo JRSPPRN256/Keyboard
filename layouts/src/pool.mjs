@@ -12,9 +12,9 @@ export class Pool {
   /**
    * [lexicons] is { name: [{ trace, weight }] } and [risks] { name: data from rivals() }, both for the search.
    * [tries] is { name: { trie, tokens } } for the recognition test: a trie from buildTrie, and the traces to recognise.
-   * Two threads are left for the person at the computer.
+   * Only a third of the processors are used, so that the computer stays usable meanwhile.
    */
-  constructor({ lexicons = {}, risks = {}, tries = {} }, threads = Math.max(1, availableParallelism() - 2)) {
+  constructor({ lexicons = {}, risks = {}, tries = {} }, threads = Math.max(1, Math.floor(availableParallelism() / 3))) {
     this.tries = tries;
     this.waiting = [];
     this.idle = [];

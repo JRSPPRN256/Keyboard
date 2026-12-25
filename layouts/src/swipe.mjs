@@ -75,6 +75,16 @@ export function speed(lexicon, geo, keyMm = KEY_MM) {
   return { ms, path };
 }
 
+/** Time (ms) to draw one trace. The mean over a lexicon is [speed]. */
+export function drawMs(trace, geo, keyMm = KEY_MM) {
+  let ms = 0;
+  for (let j = 1; j < trace.length; j++) {
+    const [a, b] = [trace.charCodeAt(j - 1) - 97, trace.charCodeAt(j) - 97];
+    ms += 68.8 * (Math.hypot(geo.x[a] - geo.x[b], geo.y[a] - geo.y[b]) * keyMm) ** 0.469;
+  }
+  return ms;
+}
+
 /** Points at equal distances along every word's ideal trace: n points of x, y per word. */
 export function sampleTraces(lexicon, geo, n = SAMPLES) {
   const out = new Float32Array(lexicon.size * n * 2);

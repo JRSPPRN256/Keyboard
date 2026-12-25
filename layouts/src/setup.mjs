@@ -3,6 +3,7 @@
 import { sampleTokens, tokens } from './corpus.mjs';
 import { buildTrie } from './decoder.mjs';
 import { HEPBURN } from './romaji.mjs';
+import { drawMs } from './swipe.mjs';
 
 /** A corpus word that the dictionary does not have costs as much as the rarest word plus this. */
 const UNKNOWN = 500;
@@ -54,3 +55,15 @@ export const PICK_MS = 1000;
 export const REDO_MS = 2500;
 /** Mean time per swiped unit, with its share of the corrections. */
 export const total = (ms, error, pick = PICK_MS, redo = REDO_MS) => ms + pick * (error.first - error.three) + redo * error.three;
+
+/** The time of every token on one layout, drawing and correcting. */
+export const tokenTimes = (tokenList, geo, { first, three }, pick = PICK_MS, redo = REDO_MS) => tokenList.map((t, n) => (
+  drawMs(t.trace, geo) + (first[n] ? 0 : three[n] ? pick : redo)));
+
+/** Weighted mean of a list of differences, with a 95% interval. */
+export function difference(tokenList, values) {
+  const weight = tokenList.reduce((a, t) => a + t.weight, 0);
+  const mean = tokenList.reduce((a, t, n) => a + t.weight * values[n], 0) / weight;
+  const error = Math.sqrt(tokenList.reduce((a, t, n) => a + (t.weight * (values[n] - mean)) ** 2, 0)) / weight;
+  return { mean, low: mean - 1.96 * error, high: mean + 1.96 * error };
+}
