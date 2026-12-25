@@ -1,7 +1,6 @@
 package app.nazori.dicttool
 
 import app.nazori.engine.KeyLayout
-import app.nazori.engine.Lang
 import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -23,9 +22,9 @@ class FullDictionaryTest {
 
     @Test fun tracesStayReadable() {
         val e = SwipeEvaluation(Dictionaries.load(dir))
-        for (lang in listOf(Lang.JA, Lang.EN)) {
-            val s = e.score(KeyLayout.SWIPE, 0.2f, e.targets(lang, 200, 5))
-            assertTrue("$lang ${s.first} ${s.top5}", s.first >= 0.7 && s.top5 >= 0.88)
+        for (kind in SwipeEvaluation.Kind.entries) {
+            val s = e.score(KeyLayout.SWIPE, 0.2f, e.targets(kind, 200, 5))
+            assertTrue("$kind ${s.within(1)} ${s.within(5)}", s.within(1) >= 0.7 && s.within(5) >= 0.92)
         }
     }
 }

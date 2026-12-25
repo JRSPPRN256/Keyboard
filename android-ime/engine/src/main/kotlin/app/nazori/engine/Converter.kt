@@ -78,11 +78,13 @@ class ConverterWeights(
     val japaneseInEnglish: Int = 2500,
     val englishAtStart: Int = 600,
     val gluedEnglish: Int = 4500,
-    val unknownWord: Int = 5200,
-    val unknownLetter: Int = 1500,
+    val unknownWord: Int = 4500,
+    val unknownLetter: Int = 1700,
     val pendingLetter: Int = 2500,
     val unknownKana: Int = 9000,
     val singleLetterWord: Int = 2500,
+    /** For a particle or an ending at the very start, where no Japanese comes before it. */
+    val orphanEnding: Int = 2000,
 )
 
 /**
@@ -148,6 +150,7 @@ class Converter(
             Lang.JA -> c += when {
                 p.lang == Lang.EN -> if (n.functional) 0 else weights.switchToJapanese
                 p.context == Lang.EN -> weights.japaneseInEnglish
+                n.functional && p.context == Lang.OTHER -> weights.orphanEnding
                 else -> 0
             }
             Lang.OTHER -> Unit
@@ -189,7 +192,7 @@ class Converter(
                 SpanKind.LITERAL -> addLiteral(input, i, end, ::add)
                 SpanKind.EN -> {
                     val s = input.text.substring(i, input.spanEnd[i])
-                    add(Node(i, input.spanEnd[i], grammar.noun, grammar.noun, 0, Lang.EN, -1, 0, 0, s, s, functional = false))
+                    add(Node(i, input.spanEnd[i], grammar.english, grammar.english, 0, Lang.EN, -1, 0, 0, s, s, functional = false))
                 }
                 SpanKind.AUTO, SpanKind.JA -> {
                     addJapanese(input, i, end, maxEntries, ::add)
@@ -275,7 +278,7 @@ class Converter(
                 } else 0
                 val cost = dict.trie.cost(w) + single - bonus.english(typed.lowercase())
                 val surface = if (d == 0) typed else dict.trie.text(w)
-                add(Node(i, j, grammar.noun, grammar.noun, cost, Lang.EN, -1, 0, 0, surface, typed, functional = false))
+                add(Node(i, j, grammar.english, grammar.english, cost, Lang.EN, -1, 0, 0, surface, typed, functional = false))
             }
         }
         // Letters that are in no dictionary: a new name, or a syllable that is not finished yet.
@@ -289,9 +292,9 @@ class Converter(
             }
             if (j - i >= 2) {
                 val cost = weights.unknownWord + weights.unknownLetter * (j - i)
-                add(Node(i, j, grammar.noun, grammar.noun, cost, Lang.EN, -1, 0, 0, t, t, functional = false))
+                add(Node(i, j, grammar.english, grammar.english, cost, Lang.EN, -1, 0, 0, t, t, functional = false))
             } else if (!pending) {
-                add(Node(i, j, grammar.noun, grammar.noun, weights.unknownWord * 2, Lang.EN, -1, 0, 0, t, t, functional = false))
+                add(Node(i, j, grammar.english, grammar.english, weights.unknownWord * 2, Lang.EN, -1, 0, 0, t, t, functional = false))
             }
         }
     }

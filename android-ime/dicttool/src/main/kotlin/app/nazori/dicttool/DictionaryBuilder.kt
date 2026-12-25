@@ -13,7 +13,7 @@ import java.nio.ByteBuffer
 import java.util.zip.GZIPInputStream
 
 /** Turns Mozc's open source dictionary and AOSP's English word list into the app's files. */
-class DictionaryBuilder(private val source: File) {
+class DictionaryBuilder(private val source: File, private val extraEnglish: File? = null) {
     private class PartOfSpeech(val id: Int, val feature: List<String>)
 
     private val parts: List<PartOfSpeech> = File(source, "id.def").readLines().filter { it.isNotBlank() }.map {
@@ -25,6 +25,7 @@ class DictionaryBuilder(private val source: File) {
         parts.first { p -> feature.withIndex().all { (i, f) -> p.feature[i] == f } }.id
 
     private val noun = idOf("名詞", "一般")
+    private val english = idOf("名詞", "サ変接続")
     private val attaches = BooleanArray(parts.size)
     private val follows = BooleanArray(parts.size)
 
@@ -40,15 +41,15 @@ class DictionaryBuilder(private val source: File) {
     fun writeTo(out: File) {
         out.mkdirs()
         val japanese = japanese()
-        val english = english()
-        println("japanese ${japanese.size} words, english ${english.size} words")
+        val words = english()
+        println("japanese ${japanese.size} words, english ${words.size} words")
         write(out, "grammar", grammar())
         write(out, "ja", JaDictionary.build(japanese))
-        write(out, "en", EnDictionary.build(english.map { it.word }, noun))
+        write(out, "en", EnDictionary.build(words.map { it.word }, english))
         val (functional, content) = japanese.partition { follows[it.lid] }
-        write(out, "trace-ja", trace(content, MAX_CONTENT_COST))
-        write(out, "trace-fn", trace(functional, MAX_FUNCTIONAL_COST))
-        write(out, "trace-en", EnDictionary.buildTrace(english.filter { !it.offensive && it.word.key.length > 1 }.map { it.word }, noun))
+        write(out, "trace-ja", LetterTrie.build(trace(content, MAX_CONTENT_COST)))
+        write(out, "trace-fn", LetterTrie.build(trace(functional, MAX_FUNCTIONAL_COST).map { it.reversed() }))
+        write(out, "trace-en", EnDictionary.buildTrace(words.filter { !it.offensive && it.word.key.length > 1 }.map { it.word }, english))
     }
 
     private fun write(dir: File, name: String, data: ByteBuffer) {
@@ -68,7 +69,7 @@ class DictionaryBuilder(private val source: File) {
             if (attaches[p.id]) flags[p.id] = Grammar.FUNCTIONAL.toByte()
             if (p.feature[0] == "接頭詞") flags[p.id] = Grammar.PREFIX.toByte()
         }
-        return Grammar.build(size, noun, idOf("名詞", "数"), idOf("記号", "一般"), flags) { l, r -> costs[l * size + r].toInt() }
+        return Grammar.build(size, noun, idOf("名詞", "数"), idOf("記号", "一般"), english, flags) { l, r -> costs[l * size + r].toInt() }
     }
 
     private fun japanese(): List<JaWord> {
@@ -106,11 +107,18 @@ class DictionaryBuilder(private val source: File) {
             val old = best[text.lowercase()]
             if (old == null || old.word.cost > word.word.cost) best[text.lowercase()] = word
         }
+        extraEnglish?.forEachLine { line ->
+            if (line.startsWith("#") || line.isBlank()) return@forEachLine
+            val (text, f) = line.split('\t')
+            val word = English(EnWord(text, englishCost(f.toInt())), offensive = false)
+            val old = best[text.lowercase()]
+            if (old == null || old.word.cost > word.word.cost) best[text.lowercase()] = word
+        }
         return best.values.toList()
     }
 
     /** One traced form per reading and part of speech: which kanji it becomes is decided later. */
-    private fun trace(words: List<JaWord>, maxCost: Int): ByteBuffer {
+    private fun trace(words: List<JaWord>, maxCost: Int): List<TraceWord> {
         val out = ArrayList<TraceWord>()
         for ((reading, group) in words.filter { it.cost <= maxCost && it.reading.length <= MAX_TRACED_KANA }.groupBy { it.reading }) {
             val variants = Romaji.traceVariants(reading)
@@ -119,12 +127,12 @@ class DictionaryBuilder(private val source: File) {
             }
         }
         println("trace: ${out.size} forms")
-        return LetterTrie.build(out)
+        return out
     }
 
     companion object {
         private const val SINGLE_KANJI_COST = 12000
-        private const val MAX_CONTENT_COST = 9000
+        private const val MAX_CONTENT_COST = 7000
         private const val MAX_FUNCTIONAL_COST = 7000
         private const val MAX_TRACED_KANA = 12
         private const val MAX_PARTS = 3

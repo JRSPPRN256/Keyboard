@@ -30,12 +30,12 @@ class EnDictionary(buf: ByteBuffer) {
 
     companion object {
         /** For tapped text: letters as spelled. */
-        fun build(words: Collection<EnWord>, noun: Int): ByteBuffer =
-            LetterTrie.build(words.map { TraceWord(it.key, it.text, noun, noun, it.cost) })
+        fun build(words: Collection<EnWord>, partOfSpeech: Int): ByteBuffer =
+            LetterTrie.build(words.map { TraceWord(it.key, it.text, partOfSpeech, partOfSpeech, it.cost) })
 
         /** For traced text: runs of the same letter merged. */
-        fun buildTrace(words: Collection<EnWord>, noun: Int): ByteBuffer =
-            LetterTrie.build(words.map { TraceWord(mergeRuns(it.key), it.text, noun, noun, it.cost) })
+        fun buildTrace(words: Collection<EnWord>, partOfSpeech: Int): ByteBuffer =
+            LetterTrie.build(words.map { TraceWord(mergeRuns(it.key), it.text, partOfSpeech, partOfSpeech, it.cost) })
 
         fun mergeRuns(s: String): String = buildString { for (c in s) if (isEmpty() || last() != c) append(c) }
     }

@@ -8,6 +8,7 @@ class EngineData(
     val japanese: ByteBuffer,
     val english: ByteBuffer,
     val traceJapanese: ByteBuffer,
+    /** Letters last to first. */
     val traceFunctional: ByteBuffer,
     val traceEnglish: ByteBuffer,
 )
@@ -53,8 +54,8 @@ class Engine(data: EngineData, private val history: History = History(null)) {
             for (v in Romaji.traceVariants(reading)) traceJa.add(TraceWord(v, reading, grammar.noun, grammar.noun, cost))
         }
         fun english(letters: String, surface: String, cost: Int) {
-            extraEn.add(TraceWord(letters, surface, grammar.noun, grammar.noun, cost))
-            traceEn.add(TraceWord(EnDictionary.mergeRuns(letters), surface, grammar.noun, grammar.noun, cost))
+            extraEn.add(TraceWord(letters, surface, grammar.english, grammar.english, cost))
+            traceEn.add(TraceWord(EnDictionary.mergeRuns(letters), surface, grammar.english, grammar.english, cost))
         }
         for (w in user) {
             if (w.isEnglish) english(w.reading, w.surface, USER_COST) else japanese(w.reading, w.surface, USER_COST)

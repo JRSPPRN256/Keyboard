@@ -34,7 +34,7 @@ JDK 17以上，Android SDK（API 37），Python 3が必要です．
 
 ```sh
 python tools/fetch_sources.py
-gradle :dicttool:run --args="build ../dict-src ../app/src/main/assets/dict"
+gradle :dicttool:run --args="build ../dict-src ../app/src/main/assets/dict extra-en.tsv"
 gradle :engine:test :dicttool:test :app:lintRelease :app:assembleRelease
 ```
 

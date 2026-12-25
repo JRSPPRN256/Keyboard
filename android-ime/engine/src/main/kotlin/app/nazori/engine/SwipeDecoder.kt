@@ -11,16 +11,16 @@ class SwipeGuess(val lang: Lang, val text: String, val score: Float, val shape: 
 class SwipeWeights(
     /** Spread of the finger around a key it aims at, in key widths. */
     val keySigma: Float = 0.5f,
-    val endSigma: Float = 0.6f,
+    val endSigma: Float = 0.45f,
     /** Spread of the trace around the straight line between two keys. */
-    val lineSigma: Float = 0.45f,
-    val lineWeight: Float = 0.3f,
-    val lineCap: Float = 4f,
+    val lineSigma: Float = 0.35f,
+    val lineWeight: Float = 0.22f,
+    val lineCap: Float = 7f,
     /** How much the trace length may differ from the word's own path. */
-    val lengthSigma: Float = 0.6f,
-    val lengthSlack: Float = 0.12f,
+    val lengthSigma: Float = 0.4f,
+    val lengthSlack: Float = 0.08f,
     /** Weight of the word costs against the shape. */
-    val language: Float = 0.8f,
+    val language: Float = 0.5f,
     val otherLanguage: Float = 2f,
     val englishAtStart: Float = 0.5f,
 )
@@ -28,15 +28,18 @@ class SwipeWeights(
 /**
  * Matches a trace against every word in a letter trie.
  *
- * For each trie node it keeps, for every point of the trace, the lowest cost of having drawn the letters
- * so far and being at that node's key at that point. Going to a child needs one pass over the points,
- * and a branch ends when even its cheapest point is worse than the limit.
+ * The points of the trace are read one by one. Every trie node that could still be right has a token with
+ * the lowest cost of having drawn its letters. After each point, tokens that are much worse than the best
+ * one at that point are dropped, so the work depends on the length of the trace and not on the dictionary.
+ *
+ * Particles and endings after a Japanese word are matched from the end of the trace backwards, once.
+ * A word is then joined with every ending at the point where they meet.
  */
 class SwipeDecoder(
     private val grammar: Grammar,
     private val japanese: List<LetterTrie>,
-    /** Particles, auxiliary verbs and suffixes, which can follow a Japanese word in the same trace. */
-    private val functional: LetterTrie?,
+    /** Particles, auxiliary verbs and suffixes. Their letters are stored last to first. */
+    private val endings: LetterTrie?,
     private val english: List<LetterTrie>,
     private val weights: SwipeWeights = SwipeWeights(),
 ) {
@@ -48,16 +51,7 @@ class SwipeDecoder(
         if (count < 2) return emptyList()
         val trace = Trace.of(xs, ys, count, keys)
         if (trace.size < 2) return emptyList()
-        var found: Search
-        var limit = FIRST_LIMIT
-        while (true) {
-            found = Search(trace, limit, context, leftRid, max * 3)
-            found.run()
-            // Every word whose shape cost is under the limit has been seen, so these are the best ones.
-            if (found.count >= max || limit >= LAST_LIMIT) break
-            limit *= 2
-        }
-        return found.guesses()
+        return Search(trace, context, leftRid).run()
             .map { SwipeGuess(it.lang, it.text, it.score - bonus(it.lang, it.text), it.shape) }
             .sortedBy { it.score }.take(max)
     }
@@ -120,118 +114,264 @@ class SwipeDecoder(
         }
     }
 
-    private inner class Search(
-        val trace: Trace, val limit: Float, val context: Lang, val leftRid: Int, val keep: Int,
+    /** A run of particles and endings that fits the end of the trace. */
+    private class Ending(
+        val key: Int,
+        /** Cost of drawing it to the end of the trace, from being at its first key at each point. */
+        val row: FloatArray,
+        val lid: Int, val language: Float, val text: String, val path: Float,
     ) {
+        val least = row.min() + language
+        /** The same, from being at the last key of the word before it. Filled when it is needed. */
+        val after = arrayOfNulls<FloatArray>(26)
+    }
+
+    private inner class Search(val trace: Trace, val context: Lang, val leftRid: Int) {
         private val size = trace.size
-        private val rows = Array(MAX_DEPTH + 1) { FloatArray(size) }
         private val best = HashMap<String, SwipeGuess>()
-        private val texts = arrayOfNulls<String>(MAX_CHAIN + 1)
-        val count: Int get() = best.size
+        private var bestScore = INFINITE
+        private var runs = emptyList<Ending>()
 
-        fun guesses(): Collection<SwipeGuess> = best.values
+        /** For the last key of a word and a point: the lowest cost any ending can add. */
+        private val leastAfter = arrayOfNulls<FloatArray>(26)
 
-        fun run() {
+        fun run(): List<SwipeGuess> {
             val w = weights
             val ja = if (context == Lang.EN) w.otherLanguage else 0f
             val en = when (context) { Lang.JA -> w.otherLanguage; Lang.EN -> 0f; Lang.OTHER -> w.englishAtStart }
-            for (t in japanese) start(t, Lang.JA, ja)
-            for (t in english) start(t, Lang.EN, en)
+            if (endings != null && japanese.isNotEmpty()) runs = Endings(endings).find()
+            // Both languages are searched together, so that they are dropped against each other.
+            Tokens(japanese.map { Source(it, Lang.JA, ja) } + english.map { Source(it, Lang.EN, en) }).run()
+            return best.values.filter { it.score <= bestScore + MARGIN }
         }
 
-        private fun start(trie: LetterTrie, lang: Lang, prior: Float) {
-            for (c in trie.firstChild(0) until trie.firstChild(1)) {
-                val key = trie.letter(c)
-                if (trace.keyX[key].isNaN()) continue
-                val row = rows[1]
-                row.fill(INFINITE)
-                row[0] = trace.hit(key, weights)[0]
-                if (row[0] > limit) continue
-                visit(trie, c, 1, key, 0f, lang, 0, prior, leftRid)
+        private fun language(cost: Int): Float = weights.language * cost / NAT
+
+        /** Cost of a trace that is longer or shorter than the path between the keys. */
+        private fun lengthCost(path: Float): Float {
+            val off = (trace.length - path) / (weights.lengthSigma + weights.lengthSlack * path)
+            return off * off / 2
+        }
+
+        private fun offer(lang: Lang, text: String, score: Float, shape: Float) {
+            val old = best[text]
+            if (old == null || old.score > score) best[text] = SwipeGuess(lang, text, score, shape)
+            if (score < bestScore) bestScore = score
+        }
+
+        /** The words of one trie, and the cost of their language here. */
+        private inner class Source(val trie: LetterTrie, val lang: Lang, val prior: Float)
+
+        private inner class Tokens(private val sources: List<Source>) {
+            private var count = 0
+            private var node = IntArray(4096)
+            private var source = ByteArray(4096)
+            private var key = ByteArray(4096)
+            private var parent = IntArray(4096)
+            private var opened = BooleanArray(4096)
+            private var path = FloatArray(4096)
+            /** Lowest language cost of any word from here, with what a trace too short for the path costs. */
+            private var ahead = FloatArray(4096)
+            /** Lowest cost of having left the parent's key, less the line cost up to there. */
+            private var left = FloatArray(4096)
+            /** Cost of being at the key at the current point. */
+            private var at = FloatArray(4096)
+
+            private fun add(n: Int, s: Int, k: Int, p: Int, length: Float): Int {
+                if (count == node.size) {
+                    val to = count * 2
+                    node = node.copyOf(to); source = source.copyOf(to); key = key.copyOf(to); parent = parent.copyOf(to)
+                    opened = opened.copyOf(to); path = path.copyOf(to); ahead = ahead.copyOf(to); left = left.copyOf(to); at = at.copyOf(to)
+                }
+                val i = count++
+                val src = sources[s]
+                node[i] = n; source[i] = s.toByte(); key[i] = k.toByte(); parent[i] = p; opened[i] = false
+                path[i] = length
+                ahead[i] = src.prior + language(src.trie.minCost(n)) + if (length > trace.length) lengthCost(length) else 0f
+                left[i] = INFINITE
+                at[i] = INFINITE
+                return i
+            }
+
+            private fun open(i: Int) {
+                opened[i] = true
+                val s = source[i].toInt()
+                val trie = sources[s].trie
+                val from = key[i].toInt()
+                for (c in trie.firstChild(node[i]) until trie.firstChild(node[i] + 1)) {
+                    val k = trie.letter(c)
+                    if (!trace.keyX[k].isNaN()) add(c, s, k, i, path[i] + trace.keyDistance[from * 26 + k])
+                }
+            }
+
+            fun run() {
+                for ((s, src) in sources.withIndex()) for (c in src.trie.firstChild(0) until src.trie.firstChild(1)) {
+                    val k = src.trie.letter(c)
+                    if (!trace.keyX[k].isNaN()) add(c, s, k, -1, 0f)
+                }
+                var lowest = INFINITE
+                for (i in 0 until count) {
+                    at[i] = trace.hit(key[i].toInt(), weights)[0]
+                    lowest = min(lowest, at[i] + ahead[i])
+                }
+                for (t in 0 until size) {
+                    val limit = min(lowest + BEAM, bestScore + MARGIN)
+                    lowest = INFINITE
+                    var i = 0
+                    // Children come after their parents, and new ones are added at the end.
+                    while (i < count) {
+                        val p = parent[i]
+                        val k = key[i].toInt()
+                        if (p < 0) {
+                            if (t > 0) at[i] = INFINITE
+                        } else {
+                            val from = at[p]
+                            if (from >= INFINITE && left[i] >= INFINITE) { at[i] = INFINITE; i++; continue }
+                            val line = trace.line(key[p].toInt(), k, weights)
+                            // Two neighbouring keys can share one point when the trace is short.
+                            at[i] = min(left[i] + line[t], from) + trace.hit(k, weights)[t]
+                            left[i] = min(left[i], from - line[t + 1])
+                            val moving = left[i] + line[t + 1] + ahead[i]
+                            if (moving > limit) left[i] = INFINITE else if (moving < lowest) lowest = moving
+                        }
+                        val here = at[i] + ahead[i]
+                        if (here > limit) at[i] = INFINITE
+                        else {
+                            if (here < lowest) lowest = here
+                            words(i, t)
+                            if (!opened[i]) open(i)
+                        }
+                        i++
+                    }
+                }
+            }
+
+            private fun words(i: Int, t: Int) {
+                val src = sources[source[i].toInt()]
+                val trie = src.trie
+                val first = trie.wordStart(node[i])
+                val last = min(trie.wordStart(node[i] + 1), first + MAX_WORDS)
+                if (first == last) return
+                val drawn = at[i]
+                val k = key[i].toInt()
+                val after = if (src.lang == Lang.JA && runs.isNotEmpty()) leastAfter(k)[t] else INFINITE
+                val whole = if (t == size - 1) drawn + lengthCost(path[i]) else INFINITE
+                if (min(whole, drawn + after) + ahead[i] > bestScore + MARGIN) return
+                for (w in first until last) {
+                    val rid = trie.rid(w)
+                    val base = src.prior + language(trie.cost(w) + grammar.cost(leftRid, trie.lid(w)))
+                    var text: String? = null
+                    if (whole < INFINITE) {
+                        val total = whole + base + language(grammar.cost(rid, 0))
+                        if (total <= bestScore + MARGIN) {
+                            text = trie.text(w)
+                            offer(src.lang, text, total, whole)
+                        }
+                    }
+                    if (drawn + base + after > bestScore + MARGIN) continue
+                    for (e in runs) {
+                        val shape = drawn + e.after(k)[t]
+                        val soFar = shape + base + e.language
+                        if (soFar > bestScore + MARGIN) continue
+                        val length = lengthCost(path[i] + trace.keyDistance[k * 26 + e.key] + e.path)
+                        val total = soFar + language(grammar.cost(rid, e.lid)) + length
+                        if (total > bestScore + MARGIN) continue
+                        if (text == null) text = trie.text(w)
+                        offer(src.lang, text + e.text, total, shape + length)
+                    }
+                }
             }
         }
 
-        /** Fills rows[depth + 1] for going from key [a] to key [b]. Returns its lowest value. */
-        private fun step(depth: Int, a: Int, b: Int): Float {
-            val from = rows[depth]
-            val into = rows[depth + 1]
-            val hit = trace.hit(b, weights)
+        private fun leastAfter(k: Int): FloatArray = leastAfter[k] ?: FloatArray(size) { t ->
+            var least = INFINITE
+            for (e in runs) least = min(least, e.after(k)[t] + e.language)
+            least
+        }.also { leastAfter[k] = it }
+
+        /** A run of particles and endings that fits the end of the trace. */
+        private inner class Ending(
+            val key: Int,
+            /** Cost of drawing it to the end of the trace, from being at its first key at each point. */
+            val row: FloatArray,
+            val lid: Int, val language: Float, val text: String, val path: Float,
+        ) {
+            private val after = arrayOfNulls<FloatArray>(26)
+
+            /** The same, from being at the last key [k] of the word before it. */
+            fun after(k: Int): FloatArray = after[k] ?: FloatArray(size).also {
+                if (k == key) {
+                    // The same key ends the word and starts the ending: the finger does not move.
+                    val hit = trace.hit(k, weights)
+                    for (t in 0 until size) it[t] = row[t] - hit[t]
+                } else stepBack(row, it, k, key, hits = false)
+                after[k] = it
+            }
+        }
+
+        /** Fills [into] with the cost from being at key [a], when [from] is that from key [b]. Returns its lowest value. */
+        private fun stepBack(from: FloatArray, into: FloatArray, a: Int, b: Int, hits: Boolean): Float {
+            val hit = trace.hit(a, weights)
             val line = trace.line(a, b, weights)
             var arrive = INFINITE
             var lowest = INFINITE
-            for (t in 0 until size) {
-                // Two neighbouring keys can share one point when the trace is short.
-                val v = min(arrive + line[t], from[t]) + hit[t]
+            for (t in size - 1 downTo 0) {
+                val v = min(arrive - line[t + 1], from[t]) + if (hits) hit[t] else 0f
                 into[t] = v
                 if (v < lowest) lowest = v
-                val leave = from[t] - line[t + 1]
+                val leave = from[t] + line[t]
                 if (leave < arrive) arrive = leave
             }
             return lowest
         }
 
-        private fun visit(
-            trie: LetterTrie, node: Int, depth: Int, key: Int, path: Float,
-            lang: Lang, chain: Int, prior: Float, rid: Int,
-        ) {
-            val first = trie.wordStart(node)
-            val last = trie.wordStart(node + 1)
-            if (first < last) words(trie, first, last, depth, key, path, lang, chain, prior, rid)
-            if (depth >= MAX_DEPTH) return
-            for (c in trie.firstChild(node) until trie.firstChild(node + 1)) {
-                val next = trie.letter(c)
-                if (trace.keyX[next].isNaN()) continue
-                if (step(depth, key, next) > limit) continue
-                visit(trie, c, depth + 1, next, path + trace.keyDistance[key * 26 + next], lang, chain, prior, rid)
-            }
-        }
+        /** Walks the endings backwards from the end of the trace, and then what can come before them. */
+        private inner class Endings(private val trie: LetterTrie) {
+            private val found = ArrayList<Ending>()
+            private val least = ArrayList<Float>()
 
-        private fun words(
-            trie: LetterTrie, first: Int, last: Int, depth: Int, key: Int, path: Float,
-            lang: Lang, chain: Int, prior: Float, rid: Int,
-        ) {
-            val w = weights
-            val sigma = w.lengthSigma + w.lengthSlack * path
-            val off = (trace.length - path) / sigma
-            val shape = rows[depth][size - 1] + off * off / 2
-            var followed = 0
-            for (i in first until min(last, first + MAX_WORDS)) {
-                val lid = trie.lid(i)
-                val wordRid = trie.rid(i)
-                val sofar = prior + w.language * (trie.cost(i) + grammar.cost(rid, lid)) / NAT
-                if (shape <= limit) {
-                    texts[chain] = trie.text(i)
-                    val end = w.language * grammar.cost(wordRid, 0) / NAT
-                    offer(lang, chain, sofar + end + shape, shape)
+            fun find(): List<Ending> {
+                walk(null, 1)
+                return found.indices.sortedBy { least[it] }.take(MAX_ENDINGS).map { found[it] }
+            }
+
+            private fun walk(next: Ending?, chain: Int) {
+                val back = Array(MAX_ENDING_LETTERS + 1) { FloatArray(size) }
+                val soFar = next?.language ?: 0f
+
+                fun visit(node: Int, depth: Int, key: Int, path: Float, lowest: Float) {
+                    if (lowest + soFar + language(trie.minCost(node)) > ENDING_LIMIT) return
+                    for (w in trie.wordStart(node) until min(trie.wordStart(node + 1), trie.wordStart(node) + MAX_WORDS)) {
+                        val all = soFar + language(trie.cost(w) + grammar.cost(trie.rid(w), next?.lid ?: 0))
+                        if (lowest + all > ENDING_LIMIT) continue
+                        val e = Ending(key, back[depth].copyOf(), trie.lid(w), all, trie.text(w) + (next?.text ?: ""), path)
+                        found.add(e)
+                        least.add(lowest + all)
+                        if (chain < MAX_CHAIN) walk(e, chain + 1)
+                    }
+                    if (depth >= MAX_ENDING_LETTERS) return
+                    for (c in trie.firstChild(node) until trie.firstChild(node + 1)) {
+                        val before = trie.letter(c)
+                        if (trace.keyX[before].isNaN()) continue
+                        val low = stepBack(back[depth], back[depth + 1], before, key, hits = true)
+                        visit(c, depth + 1, before, path + trace.keyDistance[before * 26 + key], low)
+                    }
                 }
-                if (lang == Lang.JA && functional != null && chain < MAX_CHAIN && followed < MAX_FOLLOWED && depth < MAX_DEPTH) {
-                    followed++
-                    texts[chain] = trie.text(i)
-                    follow(functional, depth, key, path, chain + 1, sofar, wordRid)
+                for (c in trie.firstChild(0) until trie.firstChild(1)) {
+                    val key = trie.letter(c)
+                    if (trace.keyX[key].isNaN()) continue
+                    if (next == null) {
+                        back[1].fill(INFINITE)
+                        back[1][size - 1] = trace.hit(key, weights)[size - 1]
+                        visit(c, 1, key, 0f, back[1][size - 1])
+                    } else if (key == next.key) {
+                        next.row.copyInto(back[1])
+                        visit(c, 1, key, next.path, back[1].min())
+                    } else {
+                        val low = stepBack(next.row, back[1], key, next.key, hits = true)
+                        visit(c, 1, key, next.path + trace.keyDistance[key * 26 + next.key], low)
+                    }
                 }
-            }
-        }
-
-        private fun follow(trie: LetterTrie, depth: Int, key: Int, path: Float, chain: Int, prior: Float, rid: Int) {
-            for (c in trie.firstChild(0) until trie.firstChild(1)) {
-                val next = trie.letter(c)
-                if (trace.keyX[next].isNaN()) continue
-                if (next == key) {
-                    // The same key ends one word and starts the next: the finger does not move.
-                    rows[depth].copyInto(rows[depth + 1])
-                } else if (step(depth, key, next) > limit) continue
-                visit(trie, c, depth + 1, next, path + trace.keyDistance[key * 26 + next], Lang.JA, chain, prior, rid)
-            }
-        }
-
-        private fun offer(lang: Lang, chain: Int, score: Float, shape: Float) {
-            val text = if (chain == 0) texts[0]!! else buildString { for (i in 0..chain) append(texts[i]) }
-            val old = best[text]
-            if (old != null && old.score <= score) return
-            best[text] = SwipeGuess(lang, text, score, shape)
-            if (best.size > keep * 8) {
-                val cut = best.values.map { it.score }.sorted()[keep]
-                best.values.removeAll { it.score > cut }
             }
         }
     }
@@ -239,11 +379,18 @@ class SwipeDecoder(
     companion object {
         private const val NAT = 500f
         private const val INFINITE = 1e9f
-        private const val FIRST_LIMIT = 4f
-        private const val LAST_LIMIT = 40f
-        private const val MAX_DEPTH = 40
-        private const val MAX_CHAIN = 4
+
+        /** A token this much worse than the best one at the same point is dropped. */
+        private const val BEAM = 11f
+
+        /** Guesses this much worse than the best one are still offered. */
+        private const val MARGIN = 5f
+
+        /** Endings that cost more than this are not tried. */
+        private const val ENDING_LIMIT = 7f
+        private const val MAX_ENDINGS = 400
+        private const val MAX_CHAIN = 5
         private const val MAX_WORDS = 4
-        private const val MAX_FOLLOWED = 2
+        private const val MAX_ENDING_LETTERS = 14
     }
 }

@@ -3,7 +3,9 @@ package app.nazori.engine
 import java.nio.ByteBuffer
 
 /** A word that can be traced. [letters] is what the finger draws; [text] is a reading or an English word. */
-class TraceWord(val letters: String, val text: String, val lid: Int, val rid: Int, val cost: Int)
+class TraceWord(val letters: String, val text: String, val lid: Int, val rid: Int, val cost: Int) {
+    fun reversed() = TraceWord(letters.reversed(), text, lid, rid, cost)
+}
 
 /** Static trie over the letters a–z. The children of a node are next to each other. */
 class LetterTrie(private val buf: ByteBuffer) {

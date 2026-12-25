@@ -18,7 +18,7 @@ HASHES = ROOT / "tools" / "sources.sha256.json"
 MOZC = "https://raw.githubusercontent.com/google/mozc/3ad5dc3e78f4104d9ce24ab573eb0767ce87052d/src/data/"
 LATIN = (
     "https://android.googlesource.com/platform/packages/inputmethods/LatinIME/+/"
-    "refs/heads/main/dictionaries/en_wordlist.combined.gz?format=TEXT"
+    "127336e9f29d69607eab55982324b210279ae8c5/dictionaries/en_wordlist.combined.gz?format=TEXT"
 )
 
 FILES = {f"dictionary0{n}.txt": f"{MOZC}dictionary_oss/dictionary0{n}.txt" for n in range(10)}

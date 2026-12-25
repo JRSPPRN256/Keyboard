@@ -4,9 +4,9 @@ import app.nazori.engine.EnDictionary
 import app.nazori.engine.EngineData
 import app.nazori.engine.Grammar
 import app.nazori.engine.KeyLayout
-import app.nazori.engine.Lang
 import app.nazori.engine.LetterTrie
 import app.nazori.engine.SwipeDecoder
+import app.nazori.engine.SwipeGuess
 import app.nazori.engine.SwipeWeights
 import java.util.Random
 import java.util.stream.IntStream
@@ -14,67 +14,89 @@ import kotlin.math.exp
 
 /** How often the traced word comes first, over simulated traces of words drawn by frequency. */
 class SwipeEvaluation(private val data: EngineData) {
-    class Target(val letters: String, val text: String, val lang: Lang)
+    enum class Kind(val title: String) { WORD("日本語の単語"), PHRASE("日本語の単語＋助詞など"), ENGLISH("英単語") }
 
-    class Score(val cases: Int, val first: Double, val top3: Double, val top5: Double, val milliseconds: Double, val slowest: Double)
+    class Target(val letters: String, val text: String, val kind: Kind)
 
-    fun run(count: Int) {
-        val targets = targets(Lang.JA, count, 1) + targets(Lang.EN, count, 2)
-        println("| 配列 | ばらつき | 言語 | 1位 | 3位以内 | 5位以内 | 平均ms | 最大ms |")
-        println("|---|---|---|---|---|---|---|---|")
-        for (layout in listOf(KeyLayout.SWIPE, KeyLayout.QWERTY)) for (spread in listOf(0.15f, 0.25f, 0.35f)) for (lang in listOf(Lang.JA, Lang.EN)) {
-            val s = score(layout, spread, targets.filter { it.lang == lang })
-            println("| ${layout.name} | $spread | $lang | %.1f%% | %.1f%% | %.1f%% | %.1f | %.1f |".format(s.first * 100, s.top3 * 100, s.top5 * 100, s.milliseconds, s.slowest))
-        }
+    class Result(val target: Target, val rank: Int, val guesses: List<SwipeGuess>, val milliseconds: Double)
+
+    class Score(val results: List<Result>) {
+        fun within(n: Int): Double = results.count { it.rank < n } / results.size.toDouble()
+        val mean = results.map { it.milliseconds }.average()
+        val slowest = results.maxOf { it.milliseconds }
     }
 
-    fun score(layout: KeyLayout, spread: Float, targets: List<Target>, weights: SwipeWeights = SwipeWeights()): Score {
+    fun run(count: Int, seed: Long, misses: Boolean) {
+        val targets = Kind.entries.associateWith { targets(it, count, seed) }
+        println("| 配列 | ばらつき | 種類 | 1位 | 3位以内 | 5位以内 |")
+        println("|---|---|---|---|---|---|")
+        for (layout in listOf(KeyLayout.SWIPE, KeyLayout.QWERTY)) for (spread in listOf(0.15f, 0.25f, 0.35f)) for (kind in Kind.entries) {
+            val s = score(layout, spread, targets.getValue(kind))
+            println("| ${layout.name} | $spread | ${kind.title} | %.1f%% | %.1f%% | %.1f%% |".format(s.within(1) * 100, s.within(3) * 100, s.within(5) * 100))
+            if (misses && layout == KeyLayout.SWIPE && spread == 0.25f) for (r in s.results) if (r.rank > 0) {
+                println("  ${r.target.text} (${r.target.letters}) ${r.rank}: " + r.guesses.take(6).joinToString(" ") { "${it.text}=%.1f/%.1f".format(it.score, it.shape) })
+            }
+        }
+        // One at a time, after the runs above have warmed up the code.
+        val one = score(KeyLayout.SWIPE, 0.25f, targets.values.flatten().take(3 * count), parallel = false)
+        println("1筆あたり（1スレッド）: 平均 %.1f ms，最大 %.1f ms".format(one.mean, one.slowest))
+    }
+
+    fun score(layout: KeyLayout, spread: Float, targets: List<Target>, weights: SwipeWeights = SwipeWeights(), parallel: Boolean = true): Score {
         val keys = layout.geometry(108f, 150f)
-        val ranks = IntArray(targets.size)
-        val times = LongArray(targets.size)
-        IntStream.range(0, targets.size).parallel().forEach { i ->
+        val results = arrayOfNulls<Result>(targets.size)
+        val range = IntStream.range(0, targets.size)
+        (if (parallel) range.parallel() else range).forEach { i ->
             val t = targets[i]
-            val decoder = decoder(weights)
             val trace = SwipeSimulator(keys, spread, 1000L + i).draw(t.letters)
             val start = System.nanoTime()
             // The language of the sentence so far is not given: this is the hardest case.
-            val guesses = decoder.decode(trace.x, trace.y, trace.x.size, keys)
-            times[i] = System.nanoTime() - start
+            val guesses = decoder(weights).decode(trace.x, trace.y, trace.x.size, keys)
+            val time = (System.nanoTime() - start) / 1e6
             val rank = guesses.indexOfFirst { it.text.equals(t.text, ignoreCase = true) }
-            ranks[i] = if (rank < 0) 99 else rank
+            results[i] = Result(t, if (rank < 0) 99 else rank, guesses, time)
         }
-        val n = targets.size.toDouble()
-        return Score(targets.size, ranks.count { it == 0 } / n, ranks.count { it < 3 } / n, ranks.count { it < 5 } / n, times.average() / 1e6, times.max() / 1e6)
+        return Score(results.map { it!! })
     }
 
     private fun decoder(weights: SwipeWeights) = SwipeDecoder(
         Grammar(data.grammar), listOf(LetterTrie(data.traceJapanese)), LetterTrie(data.traceFunctional), listOf(LetterTrie(data.traceEnglish)), weights,
     )
 
-    /** Words of three letters or more, drawn in proportion to how common they are. */
-    fun targets(lang: Lang, count: Int, seed: Long): List<Target> {
-        val trie = LetterTrie(if (lang == Lang.JA) data.traceJapanese else data.traceEnglish)
-        val letters = ArrayList<String>()
-        val words = ArrayList<Int>()
-        val cumulative = ArrayList<Double>()
-        var total = 0.0
+    private class Word(val letters: String, val text: String, val lid: Int, val rid: Int, val cost: Int)
+
+    private fun words(trie: LetterTrie): List<Word> {
+        val out = ArrayList<Word>()
         val path = StringBuilder()
         fun walk(node: Int) {
-            if (path.length >= 3) for (w in trie.wordStart(node) until trie.wordStart(node + 1)) {
-                total += exp(-trie.cost(w) / 500.0)
-                letters.add(path.toString()); words.add(w); cumulative.add(total)
-            }
+            for (w in trie.wordStart(node) until trie.wordStart(node + 1)) out.add(Word(path.toString(), trie.text(w), trie.lid(w), trie.rid(w), trie.cost(w)))
             for (c in trie.firstChild(node) until trie.firstChild(node + 1)) {
                 path.append('a' + trie.letter(c)); walk(c); path.setLength(path.length - 1)
             }
         }
         walk(0)
-        val random = Random(seed)
-        return List(count) {
-            val at = random.nextDouble() * total
-            var i = cumulative.binarySearch(at)
-            if (i < 0) i = -i - 1
-            Target(EnDictionary.mergeRuns(letters[i]), trie.text(words[i]), lang)
+        return out
+    }
+
+    private fun draw(random: Random, words: List<Word>, cost: (Word) -> Int): Word {
+        val sums = DoubleArray(words.size)
+        var total = 0.0
+        for ((i, w) in words.withIndex()) { total += exp(-cost(w) / 500.0); sums[i] = total }
+        val at = sums.binarySearch(random.nextDouble() * total)
+        return words[(if (at < 0) -at - 1 else at).coerceAtMost(words.size - 1)]
+    }
+
+    /** Words of three letters or more, drawn in proportion to how common they are. A phrase gets an ending that fits it. */
+    fun targets(kind: Kind, count: Int, seed: Long): List<Target> {
+        val grammar = Grammar(data.grammar)
+        val all = words(LetterTrie(if (kind == Kind.ENGLISH) data.traceEnglish else data.traceJapanese)).filter { it.letters.length >= 3 }
+        val random = Random(seed * 10 + kind.ordinal)
+        val first = List(count) { draw(random, all) { it.cost } }
+        if (kind != Kind.PHRASE) return first.map { Target(EnDictionary.mergeRuns(it.letters), it.text, kind) }
+        val endings = words(LetterTrie(data.traceFunctional))
+        return first.map { w ->
+            val e = draw(random, endings) { grammar.cost(w.rid, it.lid) + it.cost + grammar.cost(it.rid, 0) }
+            Target(EnDictionary.mergeRuns(w.letters + e.letters.reversed()), w.text + e.text, kind)
         }
     }
 }

@@ -12,7 +12,7 @@ object Fixture {
     private const val SIZE = 8
 
     val grammar = Grammar.build(
-        SIZE, NOUN, NUMBER, 0,
+        SIZE, NOUN, NUMBER, 0, NOUN,
         ByteArray(SIZE) {
             when (it) {
                 PARTICLE, AUX, COUNTER -> Grammar.FUNCTIONAL.toByte()
@@ -58,16 +58,15 @@ object Fixture {
     )
 
     fun data(): EngineData {
-        fun trace(words: List<JaWord>) = LetterTrie.build(
+        fun trace(words: List<JaWord>) =
             words.flatMap { w -> Romaji.traceVariants(w.reading).map { TraceWord(it, w.reading, w.lid, w.rid, w.cost) } }
-        )
         val functional = setOf(PARTICLE, AUX, COUNTER)
         return EngineData(
             grammar,
             JaDictionary.build(japanese),
             EnDictionary.build(english, NOUN),
-            trace(japanese.filter { it.lid !in functional }),
-            trace(japanese.filter { it.lid in functional }),
+            LetterTrie.build(trace(japanese.filter { it.lid !in functional })),
+            LetterTrie.build(trace(japanese.filter { it.lid in functional }).map { it.reversed() }),
             EnDictionary.buildTrace(english, NOUN),
         )
     }

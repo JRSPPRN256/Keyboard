@@ -20,6 +20,7 @@ class BuilderTest {
         val src = folder.newFolder("src")
         val features = listOf(
             "BOS/EOS,*,*,*,*,*,*", "名詞,一般,*,*,*,*,*", "助詞,格助詞,一般,*,*,*,で", "名詞,数,*,*,*,*,*", "記号,一般,*,*,*,*,*", "接頭詞,名詞接続,*,*,*,*,*",
+            "名詞,サ変接続,*,*,*,*,*",
         )
         File(src, "id.def").writeText(features.withIndex().joinToString("\n") { (i, f) -> "$i $f" })
         val n = features.size
