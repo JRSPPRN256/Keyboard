@@ -91,6 +91,10 @@ class ConverterWeights(
     val shortEnglish: Int = 1000,
     /** For English that is also a particle, such as `to` and `no`, when Japanese follows without a space. */
     val particleAsEnglish: Int = 3000,
+    /** Candidates with a particle or an ending are only offered up to this much above the best one. */
+    val inflected: Int = 6000,
+    /** The same for candidates made of several words. */
+    val patchwork: Int = 3000,
 )
 
 /**
@@ -125,7 +129,7 @@ class Converter(
         val start: Int, val end: Int, val lid: Int, val rid: Int, val cost: Int, val lang: Lang,
         val dictionary: Int, val readingId: Int, val entry: Int,
         private val fixedSurface: String?, private val fixedReading: String?,
-        val functional: Boolean, val space: Boolean = false,
+        val functional: Boolean, val space: Boolean = false, val unknown: Boolean = false,
     ) {
         var total = Int.MAX_VALUE
         var previous: Node? = null
@@ -251,7 +255,7 @@ class Converter(
         // Any kana can stand alone, so that every reading has a path.
         Romaji.edges(s, i, end) { len, kana ->
             val t = Kana.decode(kana)
-            add(Node(i, i + len, grammar.noun, grammar.noun, weights.unknownKana, Lang.JA, -1, 0, 0, t, t, functional = false))
+            add(Node(i, i + len, grammar.noun, grammar.noun, weights.unknownKana, Lang.JA, -1, 0, 0, t, t, functional = false, unknown = true))
         }
     }
 
@@ -284,7 +288,7 @@ class Converter(
                     weights.singleLetterWord
                 } else 0
                 val cost = dict.trie.cost(w) + single - bonus.english(typed.lowercase())
-                val surface = if (d == 0) typed else dict.trie.text(w)
+                val surface = if (d > 0 || isAbbreviation(dict.trie.text(w)) && typed.all { it.isLowerCase() }) dict.trie.text(w) else typed
                 add(Node(i, j, grammar.english, grammar.english, cost, Lang.EN, -1, 0, 0, surface, typed, functional = false))
             }
         }
@@ -299,9 +303,9 @@ class Converter(
             }
             if (j - i >= 2) {
                 val cost = weights.unknownWord + weights.unknownLetter * (j - i)
-                add(Node(i, j, grammar.english, grammar.english, cost, Lang.EN, -1, 0, 0, t, t, functional = false))
+                add(Node(i, j, grammar.english, grammar.english, cost, Lang.EN, -1, 0, 0, t, t, functional = false, unknown = true))
             } else if (!pending) {
-                add(Node(i, j, grammar.english, grammar.english, weights.unknownWord * 2, Lang.EN, -1, 0, 0, t, t, functional = false))
+                add(Node(i, j, grammar.english, grammar.english, weights.unknownWord * 2, Lang.EN, -1, 0, 0, t, t, functional = false, unknown = true))
             }
         }
     }
@@ -359,11 +363,13 @@ class Converter(
         val out = LinkedHashMap<String, Candidate>()
         val queue = PriorityQueue<Partial>(compareBy { it.estimate })
         for (p in lattice.endingAt(segment.end)) queue.add(Partial(p, link(p, right), null))
+        val best = queue.peek()?.estimate ?: 0
         var steps = 0
         while (queue.isNotEmpty() && out.size < max && steps++ < MAX_STEPS) {
             val h = queue.poll()
             if (h.node.start == segment.start) {
                 val nodes = generateSequence(h) { it.next }.map { it.node }.toList()
+                if (h.estimate > best + limit(nodes)) continue
                 val surface = nodes.joinToString("") { it.surface(this) }
                 if (surface !in out) {
                     val lang = nodes.firstOrNull { it.lang != Lang.OTHER }?.lang ?: Lang.OTHER
@@ -371,10 +377,24 @@ class Converter(
                 }
                 continue
             }
-            for (p in lattice.endingAt(h.node.start)) queue.add(Partial(p, h.costAfter + h.node.cost + link(p, h.node), h))
+            for (p in lattice.endingAt(h.node.start)) {
+                val longer = Partial(p, h.costAfter + h.node.cost + link(p, h.node), h)
+                // Everything longer than one word has a limit, so there is no need to follow it further than that.
+                if (longer.estimate <= best + maxOf(weights.inflected, weights.patchwork)) queue.add(longer)
+            }
         }
         addPlainForms(open, segment, out)
         return out.values.toList()
+    }
+
+    /**
+     * How much worse than the best candidate one may be. Words of the dictionary are always offered, however rare.
+     * What is only put together from pieces is mostly nonsense, and would hide the rare words behind it.
+     */
+    private fun limit(nodes: List<Node>): Int = when {
+        nodes.size == 1 && !nodes[0].unknown -> Int.MAX_VALUE
+        nodes.none { it.unknown } && !nodes[0].functional && nodes.drop(1).all { it.functional } -> weights.inflected
+        else -> weights.patchwork
     }
 
     /** Kana, and the letters as typed: always available, whatever the dictionaries say. */
@@ -401,6 +421,9 @@ class Converter(
         private const val MAX_STEPS = 6000
         private val SINGLE = setOf("a", "i")
         private val PARTICLES = setOf("to", "no", "de", "ni", "ha", "he", "ga", "mo", "ya", "ka", "ne", "yo", "na", "wo", "so")
+
+        /** Written in capitals only, such as GPS. Other words keep the letters as they were typed. */
+        private fun isAbbreviation(word: String): Boolean = word.length > 1 && word.all { it.isUpperCase() }
 
         internal fun isLetter(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z'
     }

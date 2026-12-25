@@ -5,16 +5,16 @@ import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
     when (args.firstOrNull()) {
-        "build" -> DictionaryBuilder(File(args[1]), args.getOrNull(3)?.let(::File)).writeTo(File(args[2]))
+        "build" -> DictionaryBuilder(File(args[1]), args.getOrNull(3)?.let(::File), args.getOrNull(4)?.let(::File)).writeTo(File(args[2]))
         "swipe" -> SwipeEvaluation(Dictionaries.load(File(args[1]))).run(args.getOrNull(2)?.toInt() ?: 200, args.getOrNull(3)?.toLong() ?: 1, "misses" in args, args.drop(4).firstOrNull { it != "misses" }?.let(::File))
         "trace" -> SwipeEvaluation(Dictionaries.load(File(args[1]))).show(args.drop(2))
         "tune" -> SwipeTuning(Dictionaries.load(File(args[1])), args[2].toInt(), args[3].toLong()).run(args[4].toInt())
         "convert" -> println(ConversionEvaluation(Dictionaries.load(File(args[1]))).run(File(args[2]).readLines()).report())
-        "corpus" -> CorpusEvaluation(Dictionaries.load(File(args[1])), File(args[2])).run(args.getOrNull(3)?.let(::File))
+        "corpus" -> CorpusEvaluation(Dictionaries.load(File(args[1])), File(args[2])).run(args.getOrNull(3)?.let(::File), "dev" in args)
         "genre" -> GenreBuilder(Dictionaries.load(File(args[1]))).build(File(args[2]), File(args[3]))
-        "try" -> tryLines(Dictionaries.load(File(args[1])))
+        "try" -> tryLines(Dictionaries.load(File(args[1])), args.getOrNull(2)?.let(::File))
         else -> {
-            System.err.println("usage: build <sources> <out> [extra-en.tsv] | swipe <dict> [words] [seed] [corpus] [misses] | trace <dict> <letters>... | tune <dict> <words> <seed> <seconds> | convert <dict> <cases.tsv> | corpus <dict> <corpus> [misses.tsv] | genre <dict> <corpus> <out> | try <dict>")
+            System.err.println("usage: build <sources> <out> [extra-en.tsv] [extra-ja.tsv] | swipe <dict> [words] [seed] [corpus] [misses] | trace <dict> <letters>... | tune <dict> <words> <seed> <seconds> | convert <dict> <cases.tsv> | corpus <dict> <corpus> [misses.tsv] [dev] | genre <dict> <corpus> <out> | try <dict> [genres]")
             exitProcess(2)
         }
     }

@@ -12,8 +12,12 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.util.zip.GZIPInputStream
 
-/** Turns Mozc's open source dictionary and AOSP's English word list into the app's files. */
-class DictionaryBuilder(private val source: File, private val extraEnglish: File? = null) {
+/**
+ * Turns Mozc's open source dictionary and AOSP's English word list into the app's files.
+ *
+ * [extraEnglish] and [extraJapanese] hold words that are newer than those, or missing from them.
+ */
+class DictionaryBuilder(private val source: File, private val extraEnglish: File? = null, private val extraJapanese: File? = null) {
     private class PartOfSpeech(val id: Int, val feature: List<String>)
 
     private val parts: List<PartOfSpeech> = File(source, "id.def").readLines().filter { it.isNotBlank() }.map {
@@ -21,8 +25,10 @@ class DictionaryBuilder(private val source: File, private val extraEnglish: File
         PartOfSpeech(id.toInt(), feature.split(','))
     }
 
-    private fun idOf(vararg feature: String): Int =
-        parts.first { p -> feature.withIndex().all { (i, f) -> p.feature[i] == f } }.id
+    private fun findId(vararg feature: String): Int? =
+        parts.firstOrNull { p -> feature.withIndex().all { (i, f) -> p.feature[i] == f } }?.id
+
+    private fun idOf(vararg feature: String): Int = checkNotNull(findId(*feature)) { "no part of speech ${feature.toList()}" }
 
     private val noun = idOf("名詞", "一般")
     private val english = idOf("名詞", "サ変接続")
@@ -82,6 +88,8 @@ class DictionaryBuilder(private val source: File, private val extraEnglish: File
             // A sixth column marks misspellings that Mozc offers with a note.
             if (p.size == 5) words.add(JaWord(p[0], p[1].toInt(), p[2].toInt(), p[3].toInt(), p[4]))
         }
+        addNumbers(words)
+        addExtra(words)
         val known = HashSet<String>(words.size * 2)
         for (w in words) known.add(w.reading + "\t" + w.surface)
         // Rare characters, so that any kanji can be written from its reading.
@@ -93,6 +101,34 @@ class DictionaryBuilder(private val source: File, private val extraEnglish: File
             }
         }
         return words
+    }
+
+    private fun addNumbers(words: MutableList<JaWord>) {
+        val kanji = findId("名詞", "数", "漢数字") ?: return
+        val any = idOf("名詞", "接尾", "助数詞", "*", "*", "*", "*")
+        for (w in NumberWords.all()) {
+            val counter = findId("名詞", "接尾", "助数詞", "*", "*", "*", w.counter.take(1)) ?: any
+            words.add(JaWord(w.reading, kanji, counter, w.cost, w.kanji + w.counter))
+            // The same part of speech for both, so that only the cost decides which comes first.
+            words.add(JaWord(w.reading, kanji, counter, w.cost + DIGITS_COST, w.digits + w.counter))
+        }
+    }
+
+    /** Each line is `reading<TAB>surface<TAB>cost`. A word that is already there only gets the new cost. */
+    private fun addExtra(words: MutableList<JaWord>) {
+        val extra = extraJapanese?.readLines().orEmpty().filter { it.isNotBlank() && !it.startsWith("#") }.map { it.split('\t') }
+        if (extra.isEmpty()) return
+        val keys = extra.mapTo(HashSet()) { it[0] to it[1] }
+        val best = HashMap<Pair<String, String>, Int>()
+        for ((i, w) in words.withIndex()) {
+            val k = w.reading to w.surface
+            if (k in keys && (best[k]?.let { words[it].cost > w.cost } ?: true)) best[k] = i
+        }
+        for ((reading, surface, cost) in extra) {
+            val i = best[reading to surface]
+            if (i == null) words.add(JaWord(reading, noun, noun, cost.toInt(), surface))
+            else words[i] = words[i].let { JaWord(it.reading, it.lid, it.rid, cost.toInt(), it.surface) }
+        }
     }
 
     private class English(val word: EnWord, val offensive: Boolean)
@@ -138,6 +174,8 @@ class DictionaryBuilder(private val source: File, private val extraEnglish: File
 
     companion object {
         private const val SINGLE_KANJI_COST = 12000
+        /** 三時 comes before 3時. */
+        private const val DIGITS_COST = 300
         private const val MAX_CONTENT_COST = 7000
         private const val MAX_FUNCTIONAL_COST = 7000
         private const val MAX_TRACED_KANA = 12

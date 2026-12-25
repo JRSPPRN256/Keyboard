@@ -39,6 +39,24 @@ class ConverterTest {
         assertEquals(all.size, all.toSet().size)
     }
 
+    @Test fun writesAbbreviationsInCapitals() {
+        assertEquals("今日のGPS", convert("kyounogps"))
+        assertEquals("Gpsを追加", convert("Gpswotsuika"))
+        val i = input("gps")
+        assertTrue("gps" in engine.candidates(i, engine.convert(i), 0).map { it.surface })
+    }
+
+    @Test fun leavesOutPatchwork() {
+        // つ胃か is made of a word and loose kana. The rare word 京 stays, however much worse it is than 今日.
+        for ((typed, surfaces) in listOf(
+            "tsuika" to listOf("追加", "ついか", "ツイカ"), "kyou" to listOf("今日", "京", "きょう", "キョウ"),
+        )) {
+            val i = input(typed)
+            val all = engine.candidates(i, engine.convert(i), 0).map { it.surface }
+            assertEquals(surfaces, all.filter { it[0] !in 'A'..'z' })
+        }
+    }
+
     @Test fun contextDecidesAmbiguousWords() {
         assertEquals("same", convert("same", Lang.EN))
         assertEquals("鮫", convert("same", Lang.JA))

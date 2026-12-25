@@ -3,8 +3,10 @@ package app.nazori.dicttool
 import app.nazori.engine.ConverterInput
 import app.nazori.engine.Engine
 import app.nazori.engine.EngineData
+import app.nazori.engine.Genre
 import app.nazori.engine.Span
 import app.nazori.engine.SpanKind
+import java.io.File
 
 /** Splits typed text into the pieces the composer would make: letters, and single symbols, digits and spaces. */
 fun typed(text: String): ConverterInput {
@@ -53,9 +55,11 @@ class ConversionEvaluation(data: EngineData) {
     })
 }
 
-/** Reads lines from standard input and prints how each one is converted. */
-fun tryLines(data: EngineData) {
+/** Reads lines from standard input and prints how each one is converted, with the words of all genres in [genres]. */
+fun tryLines(data: EngineData, genres: File?) {
     val engine = Engine(data)
+    if (genres != null) engine.configure(emptyList(), genres.listFiles().orEmpty().filter { it.extension == "tsv" && it.name != "index.tsv" }
+        .map { f -> f.useLines { Genre.parse(f.nameWithoutExtension, it) } })
     generateSequence(::readLine).filter { it.isNotBlank() }.forEach { line ->
         val input = typed(line.trim())
         val c = engine.convert(input)

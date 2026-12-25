@@ -1,5 +1,7 @@
 package app.nazori.dicttool
 
+import app.nazori.engine.Conversion
+import app.nazori.engine.ConverterInput
 import app.nazori.engine.Engine
 import app.nazori.engine.EngineData
 import app.nazori.engine.Genre
@@ -9,13 +11,14 @@ import java.io.File
 /**
  * Types the readings of a corpus as romaji and compares the first result with the original text.
  * The genre words come from the first four fifths of each file, and only the last fifth is scored.
+ * To look for mistakes to fix, score the first four fifths instead, without genres.
  */
 class CorpusEvaluation(private val data: EngineData, private val corpus: File) {
     class Clause(val typed: String, val expected: String)
 
-    private class Tally { var clauses = 0; var exact = 0; var letters = 0; var wrong = 0; var language = 0 }
+    private class Tally { var clauses = 0; var exact = 0; var pickable = 0; var letters = 0; var wrong = 0; var language = 0 }
 
-    fun run(out: File?) {
+    fun run(out: File?, development: Boolean) {
         val builder = GenreBuilder(data)
         val names = corpus.listFiles().orEmpty().map { it.name }.sorted()
         val genres = builder.score(names.filter { it.startsWith("ja_") || it.startsWith("en_") }
@@ -26,29 +29,42 @@ class CorpusEvaluation(private val data: EngineData, private val corpus: File) {
                 }
             }).map { (id, lines) -> Genre.parse(id, lines.asSequence()) }
 
-        println("| 文章 | 節の数 | ジャンル | 節が完全一致 | 文字の正解率 | 日英の判定が正解 |")
-        println("|---|---|---|---|---|---|")
+        println("| 文章 | 節の数 | ジャンル | 節が完全一致 | 候補${SHOWN}個以内で直せる | 文字の正解率 | 日英の判定が正解 |")
+        println("|---|---|---|---|---|---|---|")
         val misses = ArrayList<String>()
         for (name in names.filter { it.endsWith(".tsv") }) {
             val lines = File(corpus, name).readLines()
-            val clauses = lines.drop(lines.size * 4 / 5).flatMap(::clauses)
+            val clauses = (if (development) lines.take(lines.size * 4 / 5) else lines.drop(lines.size * 4 / 5)).flatMap(::clauses)
             val own = genres.filter { name == "ja_${it.id}.tsv" }
-            val setups = listOf("なし" to emptyList<Genre>()) + (if (own.isEmpty()) emptyList() else listOf("このジャンルだけ" to own)) + listOf("すべて" to genres)
+            val setups = listOf("なし" to emptyList<Genre>()) + if (development) emptyList() else (if (own.isEmpty()) emptyList() else listOf("このジャンルだけ" to own)) + listOf("すべて" to genres)
             for ((label, chosen) in setups) {
                 val engine = Engine(data).also { it.configure(emptyList(), chosen) }
                 val t = Tally()
                 for (c in clauses) {
-                    val got = engine.convert(typed(c.typed)).surface
+                    val input = typed(c.typed)
+                    val conversion = engine.convert(input)
+                    val got = conversion.surface
                     t.clauses++
                     if (got == c.expected) t.exact++ else if (label == "なし") misses.add("$name\t${c.typed}\t${c.expected}\t$got")
+                    if (got == c.expected || canPick(engine, input, conversion, c.expected)) t.pickable++
                     t.letters += c.expected.length
                     t.wrong += distance(got, c.expected)
                     if (latin(got) == latin(c.expected)) t.language++
                 }
-                println("| $name | ${t.clauses} | $label | %.1f%% | %.1f%% | %.1f%% |".format(t.exact * 100.0 / t.clauses, 100 - t.wrong * 100.0 / t.letters, t.language * 100.0 / t.clauses))
+                println("| $name | ${t.clauses} | $label | %.1f%% | %.1f%% | %.1f%% | %.1f%% |".format(t.exact * 100.0 / t.clauses, t.pickable * 100.0 / t.clauses, 100 - t.wrong * 100.0 / t.letters, t.language * 100.0 / t.clauses))
             }
         }
         out?.writeText(misses.joinToString("") { "$it\n" })
+    }
+
+    /** Whether the right text can be made by picking among the first candidates of each segment. */
+    private fun canPick(engine: Engine, input: ConverterInput, conversion: Conversion, expected: String): Boolean {
+        var reached = setOf(0)
+        for (i in conversion.segments.indices) {
+            val offered = engine.candidates(input, conversion, i).take(SHOWN).map { it.surface }
+            reached = reached.flatMapTo(HashSet()) { at -> offered.filter { expected.startsWith(it, at) }.map { at + it.length } }
+        }
+        return expected.length in reached
     }
 
     /** Splits a line at its punctuation. Parts with digits or other signs are left out: their reading is not typed as written. */
@@ -57,8 +73,9 @@ class CorpusEvaluation(private val data: EngineData, private val corpus: File) {
         val reading = line.substringAfter('\t', "").split(MARKS).map { it.trim() }
         if (text.size != reading.size) return emptyList()
         return text.zip(reading).mapNotNull { (t, r) ->
-            // A space is typed only between two English words.
-            val joined = r.replace(Regex("(?<![A-Za-z]) +| +(?![A-Za-z])"), "")
+            // A space is typed only between two English words. Text with a space elsewhere, such as a list of search words, is left out.
+            if (GAP in t) return@mapNotNull null
+            val joined = r.replace(GAP, "")
             val typed = romaji(joined.lowercase()) ?: return@mapNotNull null
             if (t.length < 2 || t.any { !Kana.isJapanese(it) && it !in 'a'..'z' && it !in 'A'..'Z' && it != ' ' }) null else Clause(typed, t)
         }
@@ -100,6 +117,9 @@ class CorpusEvaluation(private val data: EngineData, private val corpus: File) {
     }
 
     private companion object {
+        /** About as many candidates as fit on the screen without scrolling. */
+        const val SHOWN = 6
+        val GAP = Regex("(?<![A-Za-z]) +| +(?![A-Za-z])")
         val MARKS = Regex("[、。？！，．,.?!「」『』（）()・…〜～]+")
         val SPELLING = HashMap<String, String>().apply {
             fun row(prefix: String, kana: String) = kana.split(' ').forEachIndexed { i, k -> if (k != "_") put(k, prefix + "aiueo"[i]) }

@@ -2,6 +2,7 @@ package app.nazori.dicttool
 
 import app.nazori.engine.ConverterInput
 import app.nazori.engine.Engine
+import app.nazori.engine.JaDictionary
 import app.nazori.engine.Span
 import app.nazori.engine.SpanKind
 import java.io.File
@@ -20,7 +21,7 @@ class BuilderTest {
         val src = folder.newFolder("src")
         val features = listOf(
             "BOS/EOS,*,*,*,*,*,*", "名詞,一般,*,*,*,*,*", "助詞,格助詞,一般,*,*,*,で", "名詞,数,*,*,*,*,*", "記号,一般,*,*,*,*,*", "接頭詞,名詞接続,*,*,*,*,*",
-            "名詞,サ変接続,*,*,*,*,*",
+            "名詞,サ変接続,*,*,*,*,*", "名詞,数,漢数字,*,*,*,*", "名詞,接尾,助数詞,*,*,*,*",
         )
         File(src, "id.def").writeText(features.withIndex().joinToString("\n") { (i, f) -> "$i $f" })
         val n = features.size
@@ -33,7 +34,8 @@ class BuilderTest {
         GZIPOutputStream(File(src, "en_wordlist.combined.gz").outputStream()).writer().use {
             it.write("dictionary=main:en,locale=en\n word=Google,f=160,flags=,originalFreq=160\n word=the,f=222,flags=\n  bigram=x,f=1\n word=bad,f=100,flags=,possibly_offensive=true\n word=zero,f=0\n")
         }
-        return folder.newFolder("out").also { DictionaryBuilder(src).writeTo(it) }
+        val extra = File(src, "extra-ja.tsv").apply { writeText("# note\nさむね\tサムネ\t5000\nけんさく\t検索\t100\n") }
+        return folder.newFolder("out").also { DictionaryBuilder(src, extraJapanese = extra).writeTo(it) }
     }
 
     @Test fun buildsAWorkingEngine() {
@@ -46,6 +48,32 @@ class BuilderTest {
         assertTrue(all.toString(), "京" in all)
         val kyoo = ConverterInput(listOf(Span("kyoo", SpanKind.AUTO)))
         assertTrue(engine.candidates(kyoo, engine.convert(kyoo), 0).none { it.surface == "誤り" })
+    }
+
+    private fun first(engine: Engine, typed: String): String = engine.convert(ConverterInput(listOf(Span(typed, SpanKind.AUTO)))).surface
+
+    @Test fun addsNumbersAndNewWords() {
+        val data = Dictionaries.load(build())
+        val engine = Engine(data)
+        assertEquals("三時", first(engine, "sanji"))
+        assertEquals("サムネ", first(engine, "samune"))
+        val i = ConverterInput(listOf(Span("sanji", SpanKind.AUTO)))
+        assertTrue(engine.candidates(i, engine.convert(i), 0).any { it.surface == "3時" })
+        val dict = JaDictionary(data.japanese)
+        val kensaku = dict.find("けんさく")
+        assertEquals("a known word only gets the new cost", 1, dict.entryStart(kensaku + 1) - dict.entryStart(kensaku))
+        assertEquals(100, dict.cost(dict.entryStart(kensaku)))
+    }
+
+    @Test fun countersChangeTheirSound() {
+        val words = NumberWords.all().groupBy({ it.kanji + it.counter }, { it.reading })
+        for ((surface, reading) in listOf(
+            "一分" to "いっぷん", "三分" to "さんぷん", "四分" to "よんぷん", "五分" to "ごふん", "十分" to "じゅっぷん", "三十分" to "さんじゅっぷん",
+            "四時" to "よじ", "九時" to "くじ", "七時半" to "しちじはん", "一本" to "いっぽん", "三本" to "さんぼん", "六本" to "ろっぽん", "二本" to "にほん",
+            "八回" to "はっかい", "三階" to "さんがい", "一歳" to "いっさい", "六歳" to "ろくさい", "四人" to "よにん", "二人" to "ふたり",
+            "十四日" to "じゅうよっか", "十九日" to "じゅうくにち", "二泊" to "にはく", "三泊" to "さんぱく", "百回" to "ひゃっかい", "八百円" to "はっぴゃくえん",
+            "三千円" to "さんぜんえん", "一万円" to "いちまんえん", "五パーセント" to "ごぱーせんと", "十匹" to "じゅっぴき", "二十一枚" to "にじゅういちまい",
+        )) assertEquals(surface, reading, words.getValue(surface).first())
     }
 
     @Test fun genresKeepTheirOwnWords() {

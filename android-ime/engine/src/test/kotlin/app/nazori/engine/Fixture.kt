@@ -54,7 +54,7 @@ object Fixture {
     val english = listOf(
         EnWord("I", 2000), EnWord("want", 3500), EnWord("to", 2200), EnWord("go", 3500), EnWord("the", 1800),
         EnWord("park", 5000), EnWord("Google", 5000), EnWord("meeting", 5000), EnWord("same", 4000),
-        EnWord("don't", 3500), EnWord("hello", 5000), EnWord("no", 3000),
+        EnWord("don't", 3500), EnWord("hello", 5000), EnWord("no", 3000), EnWord("GPS", 6000),
     )
 
     fun data(): EngineData {
