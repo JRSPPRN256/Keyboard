@@ -32,6 +32,10 @@ class SettingsActivity : Activity() {
         list.button(R.string.setup_choose) { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
         list.addView(EditText(this).apply { hint = getString(R.string.setup_try); minLines = 2 })
 
+        list.heading(getString(R.string.words_title))
+        list.note(getString(R.string.words_note))
+        list.button(R.string.words_open) { startActivity(Intent(this, WordsActivity::class.java)) }
+
         list.heading(getString(R.string.punctuation_title))
         val styles = RadioGroup(this)
         for (s in PunctuationStyle.entries) styles.addView(RadioButton(this).apply { id = s.ordinal + 1; text = s.label })
@@ -70,7 +74,6 @@ class SettingsActivity : Activity() {
         })
 
         list.heading(getString(R.string.data_title))
-        list.button(R.string.words_open) { startActivity(Intent(this, WordsActivity::class.java)) }
         list.button(R.string.history_clear) {
             AlertDialog.Builder(this).setMessage(R.string.history_clear_confirm)
                 .setPositiveButton(R.string.delete) { _, _ ->

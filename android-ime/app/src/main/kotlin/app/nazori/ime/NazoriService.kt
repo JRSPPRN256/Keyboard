@@ -11,6 +11,8 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.text.style.UnderlineSpan
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -19,10 +21,12 @@ import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
+import android.widget.TextView
 import app.nazori.engine.Composer
 import app.nazori.engine.Editor
 import app.nazori.engine.KeyGeometry
 import app.nazori.engine.SwipeGuess
+import app.nazori.engine.UserWord
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -32,11 +36,13 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
     private var composer: Composer? = null
     private var board: KeyboardView? = null
     private var bar: CandidateBar? = null
+    private var register: View? = null
 
     /** Text goes in as typed: passwords, addresses, numbers. */
     private var raw = false
     private var secret = false
     private var learns = true
+    private var readingOnly = false
 
     /** Text before the one being typed. Read once, because asking the app is slow. */
     private var textBefore = ""
@@ -54,6 +60,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         prefs.store.registerOnSharedPreferenceChangeListener(onChange)
         Engines.load(this) {
             Engines.ready?.let { composer = Composer(it, this) }
+            applyField()
             applySettings()
             refreshBar()
         }
@@ -68,10 +75,23 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
     override fun onCreateInputView(): View {
         val board = KeyboardView(this, this).also { this.board = it }
         val bar = CandidateBar(this) { i -> act { it.pick(i) } }.also { this.bar = it }
+        val register = TextView(this).apply {
+            setText(R.string.bar_register)
+            contentDescription = getString(R.string.bar_register_description)
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
+            setTextColor(getColor(R.color.key_accent))
+            minWidth = (48 * resources.displayMetrics.density).toInt()
+            setOnClickListener { registerWord() }
+        }.also { this.register = it }
+        val top = LinearLayout(this).apply {
+            addView(bar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(register, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(getColor(R.color.board))
-            addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(top, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(board, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             setOnApplyWindowInsetsListener { v, insets ->
                 @Suppress("DEPRECATION")
@@ -113,7 +133,14 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
             InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_URI,
         )
         learns = !secret && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
+        readingOnly = info.privateImeOptions == WordsActivity.READING_FIELD
+        if (readingOnly) learns = false
+        applyField()
+    }
+
+    private fun applyField() {
         composer?.learns = learns
+        composer?.readingOnly = readingOnly
     }
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
@@ -253,14 +280,15 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         val bar = bar ?: return
         val c = composer
         val typing = c != null && !c.isEmpty
+        register?.visibility = if (typing && !readingOnly) View.VISIBLE else View.GONE
         when {
             typing -> bar.showCandidates(c!!.candidates.map { it.text }, c.selected)
             Engines.state == Engines.State.Loading -> bar.showMessage(getString(R.string.bar_loading))
             Engines.state == Engines.State.Failed -> bar.showMessage(getString(R.string.bar_failed))
             else -> bar.showShortcuts(listOf(
                 CandidateBar.Shortcut(prefs.punctuation.label, getString(R.string.bar_punctuation)) { prefs.punctuation = prefs.punctuation.next() },
-                CandidateBar.Shortcut(getString(R.string.bar_words), getString(R.string.words_open)) { open(WordsActivity::class.java) },
-                CandidateBar.Shortcut(getString(R.string.bar_settings), getString(R.string.bar_settings)) { open(SettingsActivity::class.java) },
+                CandidateBar.Shortcut(getString(R.string.words_title), getString(R.string.words_open)) { open(Intent(this, WordsActivity::class.java)) },
+                CandidateBar.Shortcut(getString(R.string.bar_settings), getString(R.string.bar_settings)) { open(Intent(this, SettingsActivity::class.java)) },
             ))
         }
         board?.spaceLabel = getString(if (typing) R.string.key_convert else R.string.key_space)
@@ -282,9 +310,19 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         )
     }
 
-    private fun open(activity: Class<*>) {
+    /** Opens the user dictionary with the reading of the part being chosen filled in. */
+    private fun registerWord() {
+        finishTrace()
+        val typed = composer?.activeReading.orEmpty()
+        act { it.commit() }
+        val reading = if (UserWord.of(typed, typed) != null) typed else ""
+        open(Intent(this, WordsActivity::class.java).putExtra(WordsActivity.READING, reading))
+    }
+
+    private fun open(screen: Intent) {
         requestHideSelf(0)
-        startActivity(Intent(this, activity).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        // Without CLEAR_TOP, a screen that is still open would not get the new reading.
+        startActivity(screen.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
     }
 
     private companion object { const val KEEP_BEFORE = 24 }
