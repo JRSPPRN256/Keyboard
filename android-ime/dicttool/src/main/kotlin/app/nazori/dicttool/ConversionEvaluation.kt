@@ -6,6 +6,7 @@ import app.nazori.engine.EngineData
 import app.nazori.engine.Genre
 import app.nazori.engine.Span
 import app.nazori.engine.SpanKind
+import app.nazori.engine.UserWord
 import java.io.File
 
 /** Splits typed text into the pieces the composer would make: letters, and single symbols, digits and spaces. */
@@ -55,10 +56,13 @@ class ConversionEvaluation(data: EngineData) {
     })
 }
 
-/** Reads lines from standard input and prints how each one is converted, with the words of all genres in [genres]. */
-fun tryLines(data: EngineData, genres: File?) {
+/**
+ * Reads lines from standard input and prints how each one is converted, with the words of all genres in [genres]
+ * and the user's [words].
+ */
+fun tryLines(data: EngineData, genres: File?, words: List<UserWord> = emptyList()) {
     val engine = Engine(data)
-    if (genres != null) engine.configure(emptyList(), genres.listFiles().orEmpty().filter { it.extension == "tsv" && it.name != "index.tsv" }
+    engine.configure(words, genres?.listFiles().orEmpty().filter { it.extension == "tsv" && it.name != "index.tsv" }
         .map { f -> f.useLines { Genre.parse(f.nameWithoutExtension, it) } })
     generateSequence(::readLine).filter { it.isNotBlank() }.forEach { line ->
         val input = typed(line.trim())
