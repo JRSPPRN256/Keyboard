@@ -1,0 +1,427 @@
+[
+ {
+  "count": 1,
+  "best": [
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vbleaktjq",
+     "gdnihsc"
+    ],
+    "ms": 1424.692925074233,
+    "risk": 0.05233700578053916,
+    "cost": 1539.520315756736
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vblekasjq",
+     "gdnihtc"
+    ],
+    "ms": 1432.4267303258496,
+    "risk": 0.05001783180090593,
+    "cost": 1542.1658532970373
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vbleaksjq",
+     "gdnithc"
+    ],
+    "ms": 1412.9570037636977,
+    "risk": 0.059985505680247145,
+    "cost": 1544.5652032261598
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vblnaksjq",
+     "gdeihtc"
+    ],
+    "ms": 1429.218428893839,
+    "risk": 0.05325895133062823,
+    "cost": 1546.0685681132375
+   },
+   {
+    "rows": [
+     "xpymnouwfz",
+     "vbleaksjq",
+     "gdrihtc"
+    ],
+    "ms": 1435.2333467013316,
+    "risk": 0.05076811076756389,
+    "cost": 1546.6185817253668
+   },
+   {
+    "rows": [
+     "xpymroewfz",
+     "vbluaksjq",
+     "gdnihtc"
+    ],
+    "ms": 1458.5127723651024,
+    "risk": 0.04050231847376524,
+    "cost": 1547.3748590965433
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vbleaksjq",
+     "gdnicth"
+    ],
+    "ms": 1446.170647552754,
+    "risk": 0.046317087749538986,
+    "cost": 1547.7903380752425
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vgleaksjq",
+     "bdnihtc"
+    ],
+    "ms": 1426.5194402909722,
+    "risk": 0.05564785781907413,
+    "cost": 1548.6108403460207
+   }
+  ]
+ },
+ {
+  "count": 2,
+  "best": [
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vblekasjq",
+     "gdnithc"
+    ],
+    "ms": 1421.1656318906598,
+    "risk": 0.04966150394011688,
+    "cost": 1530.1229715352763
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vblnaktjq",
+     "gdeihsc"
+    ],
+    "ms": 1429.5210864480114,
+    "risk": 0.047244155367884455,
+    "cost": 1533.1747633251498
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vbltaksjq",
+     "gdeihnc"
+    ],
+    "ms": 1438.6913520352489,
+    "risk": 0.04371435061258201,
+    "cost": 1534.6006372792538
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vblnaksjq",
+     "gdeithc"
+    ],
+    "ms": 1414.6764138017927,
+    "risk": 0.054733845272769366,
+    "cost": 1534.7624703302488
+   },
+   {
+    "rows": [
+     "xpymnouwfz",
+     "vbleaktjq",
+     "gdrihsc"
+    ],
+    "ms": 1434.0612482127376,
+    "risk": 0.04617831055513998,
+    "cost": 1535.3764615707148
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vbleaktjq",
+     "gdnishc"
+    ],
+    "ms": 1423.1739238555842,
+    "risk": 0.051792065567619,
+    "cost": 1536.8057157109404
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vblekasgq",
+     "jdnihtc"
+    ],
+    "ms": 1424.836384560385,
+    "risk": 0.05105853892555919,
+    "cost": 1536.858818963062
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vbdeaktjq",
+     "glnihsc"
+    ],
+    "ms": 1422.7131894726426,
+    "risk": 0.05209227439724265,
+    "cost": 1537.003639500193
+   }
+  ]
+ },
+ {
+  "count": 3,
+  "best": [
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vblekasgq",
+     "jdnithc"
+    ],
+    "ms": 1413.0530774663152,
+    "risk": 0.05082891728148237,
+    "cost": 1524.5717219818875
+   },
+   {
+    "rows": [
+     "xpymrokwfz",
+     "vbleuasjq",
+     "gdnithc"
+    ],
+    "ms": 1426.0772102869967,
+    "risk": 0.04561877523020841,
+    "cost": 1526.1648031420739
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vjlekasbq",
+     "gdnithc"
+    ],
+    "ms": 1419.5625507360498,
+    "risk": 0.048772707368146616,
+    "cost": 1526.5698707017634
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vbltaksgq",
+     "jdeihnc"
+    ],
+    "ms": 1429.5884023169226,
+    "risk": 0.04421115798792103,
+    "cost": 1526.5876829424215
+   },
+   {
+    "rows": [
+     "xpymrouwgz",
+     "vblekasjq",
+     "fdnithc"
+    ],
+    "ms": 1421.6170062590315,
+    "risk": 0.04798990662714043,
+    "cost": 1526.9068613989775
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vbgekasjq",
+     "ldnithc"
+    ],
+    "ms": 1416.362375148344,
+    "risk": 0.05048746827411481,
+    "cost": 1527.1318805417518
+   },
+   {
+    "rows": [
+     "xpygrouwfz",
+     "vblekasjq",
+     "mdnithc"
+    ],
+    "ms": 1426.7097631222914,
+    "risk": 0.04638187395337814,
+    "cost": 1528.471594576003
+   },
+   {
+    "rows": [
+     "xpymrouwbz",
+     "vflekasjq",
+     "gdnithc"
+    ],
+    "ms": 1420.887199792334,
+    "risk": 0.049114698392181994,
+    "cost": 1528.6448480647814
+   }
+  ]
+ },
+ {
+  "count": 4,
+  "best": [
+   {
+    "rows": [
+     "xpymkorwfz",
+     "vbleuasjq",
+     "gdnithc"
+    ],
+    "ms": 1431.948730475604,
+    "risk": 0.04058753442196577,
+    "cost": 1520.9977809973968
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vbltakngq",
+     "jdeihsc"
+    ],
+    "ms": 1421.9908813394652,
+    "risk": 0.04565971278029729,
+    "cost": 1522.1682911794373
+   },
+   {
+    "rows": [
+     "xpymrokwfz",
+     "vbgeuasjq",
+     "ldnithc"
+    ],
+    "ms": 1421.0504281875772,
+    "risk": 0.046188647700081784,
+    "cost": 1522.3883212415567
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vbgnkasjq",
+     "ldeithc"
+    ],
+    "ms": 1418.6639600179553,
+    "risk": 0.04753195646786243,
+    "cost": 1522.9490725084454
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vblekascq",
+     "jdnithg"
+    ],
+    "ms": 1417.3946532173848,
+    "risk": 0.04826800741099949,
+    "cost": 1523.2946614771176
+   },
+   {
+    "rows": [
+     "xpymrougfz",
+     "vblekaswq",
+     "jdnithc"
+    ],
+    "ms": 1412.6287538472213,
+    "risk": 0.05044662967353139,
+    "cost": 1523.3086593509493
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vblnkasgq",
+     "jdeithc"
+    ],
+    "ms": 1418.3649735730596,
+    "risk": 0.04789785962623329,
+    "cost": 1523.4528775930155
+   },
+   {
+    "rows": [
+     "xpymrouwbz",
+     "vflekasgq",
+     "jdnithc"
+    ],
+    "ms": 1412.7985947741668,
+    "risk": 0.050473435957679745,
+    "cost": 1523.537313265316
+   }
+  ]
+ },
+ {
+  "count": 5,
+  "best": [
+   {
+    "rows": [
+     "xpymkorwfz",
+     "vbgeuasjq",
+     "ldnithc"
+    ],
+    "ms": 1427.0169982300295,
+    "risk": 0.0410937741058445,
+    "cost": 1517.1767386182523
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vbltakngq",
+     "jdeshic"
+    ],
+    "ms": 1420.4772324013268,
+    "risk": 0.0443599998449235,
+    "cost": 1517.8030720610889
+   },
+   {
+    "rows": [
+     "xpymrokwfz",
+     "vbdeuasjq",
+     "lgnithc"
+    ],
+    "ms": 1417.3602105204686,
+    "risk": 0.045980013997773427,
+    "cost": 1518.2403612315836
+   },
+   {
+    "rows": [
+     "xpymkorwfz",
+     "vbleuasgq",
+     "jdnithc"
+    ],
+    "ms": 1426.2240115937334,
+    "risk": 0.042030058742609344,
+    "cost": 1518.4379604750184
+   },
+   {
+    "rows": [
+     "xjymkorwfz",
+     "vbleuaspq",
+     "gdnithc"
+    ],
+    "ms": 1430.4970865847813,
+    "risk": 0.040264489870348634,
+    "cost": 1518.8373773603262
+   },
+   {
+    "rows": [
+     "xpymrouwfz",
+     "vjgnkasbq",
+     "ldeithc"
+    ],
+    "ms": 1416.8858350433684,
+    "risk": 0.046678384533745086,
+    "cost": 1519.298210710405
+   },
+   {
+    "rows": [
+     "xpymkorwfz",
+     "vgleuasjq",
+     "bdnithc"
+    ],
+    "ms": 1432.1634865485792,
+    "risk": 0.039861050672200325,
+    "cost": 1519.6186317233867
+   },
+   {
+    "rows": [
+     "xpymkorwfz",
+     "vbleuascq",
+     "gdnithj"
+    ],
+    "ms": 1432.2724944471865,
+    "risk": 0.03992414171499822,
+    "cost": 1519.8660613698926
+   }
+  ]
+ }
+]
