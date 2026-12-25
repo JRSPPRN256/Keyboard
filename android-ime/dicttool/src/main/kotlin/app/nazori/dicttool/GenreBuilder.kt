@@ -31,8 +31,8 @@ class GenreBuilder(data: EngineData) {
                 val list = bySurface.getOrPut(surface) { ArrayList(1) }
                 // Entries come cheapest first, so the first one for a reading is the one to keep.
                 if (list.any { it.reading == reading }) continue
-                // Short kana words are mostly particles and pieces of verbs.
-                val content = !grammar.isFunctional(dict.lid(e)) && (Kana.hasKanji(surface) || surface.length >= 3)
+                // Short kana words are mostly particles and pieces of verbs, and one kana is read in too many ways.
+                val content = !grammar.isFunctional(dict.lid(e)) && reading.length >= 2 && (Kana.hasKanji(surface) || surface.length >= 3)
                 list.add(Entry(reading, surface, dict.cost(e), content))
                 longest = maxOf(longest, surface.length)
             }
@@ -106,7 +106,8 @@ class GenreBuilder(data: EngineData) {
     }
 
     private companion object {
-        val LATIN = Regex("[A-Za-z][A-Za-z']*")
+        /** Words with a hyphen, such as Wi-Fi, are not typed as one word. */
+        val LATIN = Regex("(?<![A-Za-z'-])[A-Za-z][A-Za-z']*(?![A-Za-z'-])")
         val NAME = Regex("(ja_(?=.*\\.tsv)|en_(?=.*\\.txt))(.+)\\.(tsv|txt)")
         const val UNKNOWN = 15000
         const val PER_WORD = 1500

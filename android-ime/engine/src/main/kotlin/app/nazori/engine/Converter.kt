@@ -85,6 +85,12 @@ class ConverterWeights(
     val singleLetterWord: Int = 2500,
     /** For a particle or an ending at the very start, where no Japanese comes before it. */
     val orphanEnding: Int = 2000,
+    /** Spaces are only typed after English, so Japanese right before one is unlikely. */
+    val japaneseBeforeSpace: Int = 3000,
+    /** For one or two letters of English right after Japanese: they are more often a particle, such as と or の. */
+    val shortEnglish: Int = 1000,
+    /** For English that is also a particle, such as `to` and `no`, when Japanese follows without a space. */
+    val particleAsEnglish: Int = 3000,
 )
 
 /**
@@ -123,6 +129,7 @@ class Converter(
     ) {
         var total = Int.MAX_VALUE
         var previous: Node? = null
+        val particle = lang == Lang.EN && end - start == 2 && fixedReading?.lowercase() in PARTICLES
         /** Language of the text so far: a space or a symbol keeps that of the word before it. */
         var context = lang
         fun surface(c: Converter): String = fixedSurface ?: c.japanese[dictionary].surface(readingId, entry)
@@ -144,16 +151,16 @@ class Converter(
             Lang.EN -> c += when {
                 p.lang == Lang.EN -> weights.gluedEnglish
                 p.context == Lang.EN -> weights.englishInEnglish
-                p.context == Lang.JA -> if (p.space) 0 else weights.switchToEnglish
+                p.context == Lang.JA -> if (p.space) 0 else weights.switchToEnglish + if (n.end - n.start <= 2) weights.shortEnglish else 0
                 else -> weights.englishAtStart
             }
             Lang.JA -> c += when {
-                p.lang == Lang.EN -> if (n.functional) 0 else weights.switchToJapanese
+                p.lang == Lang.EN -> (if (n.functional) 0 else weights.switchToJapanese) + if (p.particle) weights.particleAsEnglish else 0
                 p.context == Lang.EN -> weights.japaneseInEnglish
                 n.functional && p.context == Lang.OTHER -> weights.orphanEnding
                 else -> 0
             }
-            Lang.OTHER -> Unit
+            Lang.OTHER -> if (p.lang == Lang.JA && n.space) c += weights.japaneseBeforeSpace
         }
         return c
     }
@@ -393,6 +400,7 @@ class Converter(
         private const val CANDIDATE_ENTRIES = 160
         private const val MAX_STEPS = 6000
         private val SINGLE = setOf("a", "i")
+        private val PARTICLES = setOf("to", "no", "de", "ni", "ha", "he", "ga", "mo", "ya", "ka", "ne", "yo", "na", "wo", "so")
 
         internal fun isLetter(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z'
     }

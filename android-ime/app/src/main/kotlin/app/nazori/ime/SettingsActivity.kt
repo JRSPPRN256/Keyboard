@@ -26,6 +26,7 @@ class SettingsActivity : Activity() {
         Engines.load(this) {}
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
+        list.title(getString(R.string.app_name))
         list.heading(getString(R.string.setup_title))
         list.button(R.string.setup_enable) { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
         list.button(R.string.setup_choose) { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }

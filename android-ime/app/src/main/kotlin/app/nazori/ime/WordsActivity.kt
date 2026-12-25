@@ -43,6 +43,7 @@ class WordsActivity : Activity() {
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            title(getString(R.string.words_title))
             addView(reading); addView(surface); addView(add); addView(empty)
             addView(list, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
