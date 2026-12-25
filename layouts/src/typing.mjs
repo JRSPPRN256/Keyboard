@@ -3,7 +3,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { FINGERS, N, column, finger, hand, homeOf, isInner, positionOf, row } from './physical.mjs';
+import { FINGERS, N, column, finger, hand, homeOf, isInner, positionOf, reachOut, row } from './physical.mjs';
 
 export function parseCsv(text) {
   const rows = [];
@@ -226,4 +226,26 @@ export function transitionTimes(measured) {
     }
   }
   return times;
+}
+
+/**
+ * The transition times when the right hand rests one key further left (see HANDS.shifted). The last column was not
+ * measured: it is reached sideways by the little finger, so it takes the little finger's time plus the extra that
+ * the index fingers need for their own sideways columns.
+ */
+export function shiftedTimes(times, hands) {
+  const side = [14, 15].map((p) => times[homeOf(7) * N + p] - times[homeOf(7) * N + homeOf(finger(p))]);
+  const reach = Math.max(0, mean(side));
+  const out = new Float64Array(N * N);
+  for (let p = 0; p < N; p++) {
+    for (let q = 0; q < N; q++) {
+      const [a, b] = [hands.seen[p], hands.seen[q]];
+      let ms = times[a * N + b];
+      // Two keys of the little finger that look the same from its home key: one key width apart.
+      if (p !== q && a === b) ms = times[homeOf(4) * N + 15] - times[homeOf(4) * N + homeOf(4)] + times[a * N + a];
+      if (reachOut(q, hands) && p !== q) ms += reach;
+      out[p * N + q] = ms;
+    }
+  }
+  return out;
 }

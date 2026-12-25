@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PAIRS_B, PAIRS_C, check } from '../check_typing_log.mjs';
 import { normal, random } from '../src/decoder.mjs';
-import { CODES, FINGERS, N, finger, hand, homeOf, positionOf, row } from '../src/physical.mjs';
-import { measure, median, parseCsv, toSession, transitionTimes, weights } from '../src/typing.mjs';
+import { CODES, FINGERS, HANDS, N, finger, hand, homeOf, positionOf, row } from '../src/physical.mjs';
+import { measure, median, parseCsv, shiftedTimes, toSession, transitionTimes, weights } from '../src/typing.mjs';
 
 const near = (a, b, share, what = '') => assert.ok(Math.abs(a - b) <= share * Math.abs(b), `${what} ${a} is not within ${share * 100}% of ${b}`);
 
@@ -78,6 +78,18 @@ test('transition times follow the measurements', () => {
   near(time('KeyF', 'KeyJ'), 80, 0.05);
   near(time('KeyF', 'KeyU'), 110, 0.15);
   assert.ok(times.every((t) => t > 0));
+});
+
+test('with the right hand one key to the left, the key of H has the time of the key of J', () => {
+  const times = transitionTimes(measure([session()]));
+  const moved = shiftedTimes(times, HANDS.shifted);
+  const at = (a, b) => positionOf.get(a) * N + positionOf.get(b);
+  assert.equal(moved[at('KeyF', 'KeyH')], times[at('KeyF', 'KeyJ')]);
+  assert.equal(moved[at('KeyH', 'KeyL')], times[at('KeyJ', 'Semicolon')]);
+  assert.equal(moved[at('KeyA', 'KeyS')], times[at('KeyA', 'KeyS')]);
+  // The outer column costs more than the little finger's home column, and is not the same key.
+  assert.ok(moved[at('KeyF', 'Semicolon')] > moved[at('KeyF', 'KeyL')]);
+  assert.ok(moved[at('KeyL', 'Semicolon')] > moved[at('KeyL', 'KeyL')]);
 });
 
 test('a complete log passes the check, and gaps are named', () => {

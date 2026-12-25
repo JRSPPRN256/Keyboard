@@ -86,9 +86,23 @@ export function count(files, style) {
 
 const sum = (a) => a.reduce((x, y) => x + y, 0);
 
+/**
+ * Where the hands rest. Every key position is seen as the position that the same reach has on the home keys.
+ * - standard: the index fingers rest on the keys of F and J
+ * - shifted: the right hand rests one key further left, with the index finger on the key of H. The last column is
+ *   then a sideways reach of the little finger, which nothing in the typing test measures; it counts as the
+ *   little finger's own column here, and [reachOut] marks it.
+ */
+export const HANDS = {
+  standard: { label: '通常', seen: Int32Array.from({ length: N }, (_, p) => p) },
+  shifted: { label: '右手を1キー左', seen: Int32Array.from({ length: N }, (_, p) => (p % 10 < 5 || p % 10 === 9 ? p : p + 1)) },
+};
+export const reachOut = (p, hands) => hands === HANDS.shifted && p % 10 === 9;
+
 /** Shares (0-1) that describe a layout. Pairs and triples are shares of all pairs and triples. */
-export function describe(at, counts) {
+export function describe(place, counts, hands = HANDS.standard) {
   const { uni, bi, skip, tri } = counts;
+  const at = place.map((p) => hands.seen[p]);
   const fingers = new Float64Array(8);
   const rows = new Float64Array(3);
   let inner = 0;
@@ -111,7 +125,7 @@ export function describe(at, counts) {
       const p = at[a];
       const q = at[b];
       const w = bi[a * N + b] / pairs;
-      if (a !== b && finger(p) === finger(q)) {
+      if (place[a] !== place[b] && finger(p) === finger(q)) {
         sameFinger += w;
         sameFingerBy[finger(p)] += w;
         sameFingerSkip += skip[a * N + b] / skips;
@@ -155,9 +169,9 @@ export function describe(at, counts) {
 }
 
 /** Mean finger weight per key press: how much of the work falls on weak fingers. */
-export function load(at, counts, weights) {
+export function load(at, counts, weights, hands = HANDS.standard) {
   let total = 0;
-  for (let k = 0; k < N; k++) total += counts.uni[k] * weights[finger(at[k])];
+  for (let k = 0; k < N; k++) total += counts.uni[k] * weights[finger(hands.seen[at[k]])];
   return total / sum(counts.uni);
 }
 
