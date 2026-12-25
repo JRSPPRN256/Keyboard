@@ -29,13 +29,15 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         fun onSpace()
         fun onEnter()
         fun onBackspace()
+        /** Goes to another keyboard app: the next one, or the one picked from a list when [choose] is true. */
+        fun onSwitchKeyboard(choose: Boolean)
         /** Points in the same unit as [keys]. The arrays belong to the listener. */
         fun onTrace(xs: FloatArray, ys: FloatArray, count: Int, keys: KeyGeometry, shift: Boolean)
     }
 
     enum class Page { LETTERS, SYMBOLS, MORE }
 
-    private enum class Kind { CHAR, PUNCTUATION, LONG_VOWEL, SHIFT, BACKSPACE, PAGE, LETTERS, SPACE, ENTER }
+    private enum class Kind { CHAR, PUNCTUATION, LONG_VOWEL, SHIFT, BACKSPACE, PAGE, LETTERS, SWITCH, SPACE, ENTER }
 
     private class Key(
         val kind: Kind, val label: String, val x: Float, val y: Float, val w: Float,
@@ -140,13 +142,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 add(Kind.BACKSPACE, "⌫", COLUMNS - 1.5f, 2, 1.5f)
             }
         }
-        if (page == Page.LETTERS) add(Kind.PAGE, "?12", 0f, 3, 1.5f, page = Page.SYMBOLS)
-        else add(Kind.LETTERS, "abc", 0f, 3, 1.5f)
-        add(Kind.PUNCTUATION, punctuation.comma.toString(), 1.5f, 3, extra = '?')
-        add(Kind.LONG_VOWEL, "ー", 2.5f, 3)
-        add(Kind.SPACE, spaceLabel, 3.5f, 3, 3.5f)
-        add(Kind.PUNCTUATION, punctuation.period.toString(), 7f, 3, extra = '!')
-        add(Kind.ENTER, enterLabel, 8f, 3, 2f)
+        if (page == Page.LETTERS) add(Kind.PAGE, "?12", 0f, 3, 1.3f, page = Page.SYMBOLS)
+        else add(Kind.LETTERS, "abc", 0f, 3, 1.3f)
+        add(Kind.SWITCH, "", 1.3f, 3, 1.1f)
+        add(Kind.PUNCTUATION, punctuation.comma.toString(), 2.4f, 3, extra = '?')
+        add(Kind.LONG_VOWEL, "ー", 3.4f, 3)
+        add(Kind.SPACE, spaceLabel, 4.4f, 3, 2.8f)
+        add(Kind.PUNCTUATION, punctuation.period.toString(), 7.2f, 3, extra = '!')
+        add(Kind.ENTER, enterLabel, 8.2f, 3, 1.8f)
         for (k in out) k.rect.set(k.x * keyWidth, k.y * rowHeight, (k.x + k.w) * keyWidth, (k.y + 1) * rowHeight)
         keys = out
         geometry = KeyLayout.SWIPE.geometry(keyWidth, rowHeight)
@@ -190,6 +193,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             if (k.kind == Kind.CHAR && page == Page.LETTERS && shift != Shift.OFF) label = label.uppercase()
             if (k.kind == Kind.SHIFT && shift == Shift.LOCKED) label = "⇪"
             canvas.drawText(label, r.centerX(), r.centerY() - (text.ascent() + text.descent()) / 2, text)
+            if (k.kind == Kind.SWITCH) drawGlobe(canvas, r.centerX(), r.centerY(), 9f * density)
             if (k.extra != null) {
                 text.textSize = 10f * density
                 text.color = context.getColor(R.color.text_dim)
@@ -201,6 +205,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             line.strokeWidth = 6f * density
             canvas.drawPath(trail, line)
         }
+    }
+
+    private fun drawGlobe(canvas: Canvas, x: Float, y: Float, radius: Float) {
+        line.color = context.getColor(R.color.text)
+        line.strokeWidth = 1.5f * density
+        canvas.drawCircle(x, y, radius, line)
+        canvas.drawOval(x - radius * 0.45f, y - radius, x + radius * 0.45f, y + radius, line)
+        canvas.drawLine(x - radius, y, x + radius, y, line)
     }
 
     // Touch
@@ -255,7 +267,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         if (key.kind == Kind.BACKSPACE) {
             listener.onBackspace()
             handler.postDelayed(repeat, ViewConfiguration.getLongPressTimeout().toLong())
-        } else if (key.extra != null) {
+        } else if (key.extra != null || key.kind == Kind.SWITCH) {
             handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
         }
         invalidate()
@@ -311,11 +323,11 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
 
     private fun onLongPress() {
-        val extra = pressed?.extra ?: return
+        val key = pressed ?: return
         if (traceOn) return
         usedLongPress = true
         if (haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        listener.onChar(extra)
+        if (key.kind == Kind.SWITCH) listener.onSwitchKeyboard(choose = true) else key.extra?.let(listener::onChar)
     }
 
     private fun tap(key: Key) {
@@ -339,6 +351,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             }
             Kind.PAGE -> page = key.page!!
             Kind.LETTERS -> page = Page.LETTERS
+            Kind.SWITCH -> listener.onSwitchKeyboard(choose = false)
             Kind.SPACE -> listener.onSpace()
             Kind.ENTER -> listener.onEnter()
             Kind.BACKSPACE -> Unit // Done when it was pressed.

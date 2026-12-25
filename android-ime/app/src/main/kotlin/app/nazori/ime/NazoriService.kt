@@ -17,6 +17,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import app.nazori.engine.Composer
 import app.nazori.engine.Editor
@@ -231,6 +232,19 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         var done = false
         act { done = it.backspace() }
         if (!done) sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+    }
+
+    override fun onSwitchKeyboard(choose: Boolean) {
+        act { it.commit() }
+        // Without another keyboard to go to, the list shows what there is.
+        if (choose || !switchToNext()) getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+    }
+
+    private fun switchToNext(): Boolean {
+        if (Build.VERSION.SDK_INT >= 28) return switchToNextInputMethod(false)
+        val token = window?.window?.attributes?.token ?: return false
+        @Suppress("DEPRECATION")
+        return getSystemService(InputMethodManager::class.java).switchToNextInputMethod(token, false)
     }
 
     // The row above the keys
