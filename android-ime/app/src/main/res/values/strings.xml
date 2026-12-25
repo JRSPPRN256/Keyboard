@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">なぞりIME</string>
+    <string name="subtype_ja">日本語・英語</string>
+
+    <string name="setup_title">使い始める</string>
+    <string name="setup_enable">1. なぞりIMEを有効にする</string>
+    <string name="setup_choose">2. なぞりIMEに切り替える</string>
+    <string name="setup_try">ここで試し入力ができます</string>
+
+    <string name="punctuation_title">句読点</string>
+    <string name="punctuation_note">日本語の後の句読点です．英語の後は，いつも半角の , . になります．</string>
+    <string name="genre_title">ジャンルの傾向</string>
+    <string name="genre_note">選んだジャンルの言葉を，候補の上位に出しやすくします．</string>
+    <string name="feel_title">キーボード</string>
+    <string name="haptics">キーを押したときに振動する</string>
+    <string name="key_height">キーの高さ</string>
+    <string name="data_title">辞書と学習</string>
+    <string name="words_open">ユーザー辞書を開く</string>
+    <string name="history_clear">学習した内容を消す</string>
+    <string name="history_clear_confirm">これまでに選んだ候補の記録を消します．元に戻せません．</string>
+    <string name="history_cleared">学習した内容を消しました</string>
+    <string name="privacy">入力した内容は，すべてこの端末の中で処理します．このアプリは通信しません．</string>
+    <string name="licenses">ライセンス</string>
+
+    <string name="words_title">ユーザー辞書</string>
+    <string name="words_reading">読み（かな，または英字）</string>
+    <string name="words_surface">単語</string>
+    <string name="words_add">登録</string>
+    <string name="words_bad">読みはひらがな，カタカナ，英字のどれかで入れてください</string>
+    <string name="words_exists">すでに登録されています</string>
+    <string name="words_empty">登録した単語はまだありません</string>
+    <string name="words_delete">「%1$s」を削除しますか？</string>
+    <string name="delete">削除</string>
+    <string name="cancel">キャンセル</string>
+
+    <string name="bar_words">辞書</string>
+    <string name="bar_settings">設定</string>
+    <string name="bar_punctuation">句読点を切り替える</string>
+    <string name="bar_loading">辞書を読み込んでいます</string>
+    <string name="bar_failed">辞書を読み込めませんでした．英字だけ入力できます</string>
+
+    <string name="key_space">空白</string>
+    <string name="key_convert">次候補</string>
+    <string name="key_enter">改行</string>
+    <string name="key_commit">確定</string>
+    <string name="key_go">実行</string>
+    <string name="key_search">検索</string>
+    <string name="key_send">送信</string>
+    <string name="key_next">次へ</string>
+    <string name="key_done">完了</string>
+</resources>

@@ -1,0 +1,296 @@
+package app.nazori.engine
+
+/** Punctuation written after Japanese text. English text always gets half-width marks. */
+enum class PunctuationStyle(val comma: Char, val period: Char) {
+    FULL_LATIN('，', '．'),
+    JAPANESE('、', '。'),
+    MIXED('，', '。'),
+    HALF(',', '.');
+
+    val label: String get() = "$comma $period"
+
+    fun next(): PunctuationStyle = entries[(ordinal + 1) % entries.size]
+}
+
+/** The text field the composer writes to. */
+interface Editor {
+    fun commit(text: String)
+
+    /** Shows [text] as not yet final. Characters [from, to) are the part being chosen. */
+    fun compose(text: String, from: Int, to: Int)
+
+    /** Up to [n] characters before the text being composed. */
+    fun before(n: Int): String
+}
+
+/** One entry of the candidate bar. */
+class Choice internal constructor(val text: String, internal val pick: Pick)
+
+internal sealed interface Pick {
+    /** Another way to write the active segment. */
+    class Write(val candidate: Candidate) : Pick
+
+    /** Another reading of the last trace. */
+    class Retrace(val guess: SwipeGuess) : Pick
+}
+
+/**
+ * Holds the text that is being typed, from the first key to the commit.
+ * Everything is kept as the letters or readings that were entered, and converted again after each change.
+ */
+class Composer(private val engine: Engine, private val editor: Editor) {
+    /** One piece of input. A trace is one piece, so that backspace removes it at once. */
+    private class Piece(var text: String, val kind: SpanKind, val guesses: List<SwipeGuess> = emptyList(), val shift: Boolean = false)
+
+    var punctuation = PunctuationStyle.FULL_LATIN
+
+    /** Off for fields that ask not to be learned from. */
+    var learns = true
+
+    private val pieces = ArrayList<Piece>()
+    private val pins = ArrayList<Pin>()
+    private var input = ConverterInput(emptyList())
+    private var conversion = Conversion(emptyList(), 0)
+    private var active = 0
+    private var choices: List<Choice> = emptyList()
+
+    /** Index of the highlighted choice, or -1 while the best conversion is shown. */
+    var selected = -1
+        private set
+
+    val isEmpty: Boolean get() = pieces.isEmpty()
+    val candidates: List<Choice> get() = choices
+    val composing: String get() = conversion.surface
+
+    /** Language of the text just before the next input. */
+    fun context(): Lang {
+        conversion.segments.lastOrNull { it.lang != Lang.OTHER }?.let { return it.lang }
+        return editorContext()
+    }
+
+    private fun editorContext(): Lang {
+        for (c in editor.before(12).reversed()) {
+            if (c == '\n') return Lang.OTHER
+            if (Kana.isJapanese(c)) return Lang.JA
+            if (c in 'a'..'z' || c in 'A'..'Z') return Lang.EN
+        }
+        return Lang.OTHER
+    }
+
+    /** Adds a tapped key. `-` is the long vowel mark. Digits and symbols are kept as they are. */
+    fun letter(c: Char) {
+        val last = pieces.lastOrNull()
+        when {
+            !Converter.isLetter(c) && c != '-' -> pieces.add(Piece(c.toString(), SpanKind.LITERAL))
+            last != null && last.kind == SpanKind.AUTO -> last.text += c
+            else -> pieces.add(Piece(c.toString(), SpanKind.AUTO))
+        }
+        update()
+    }
+
+    /** Adds the best of [guesses], which come from [Engine.decode]. [shift] capitalises an English word. */
+    fun trace(guesses: List<SwipeGuess>, shift: Boolean = false) {
+        val g = guesses.firstOrNull() ?: return
+        if (g.lang == Lang.EN && needsSpace()) pieces.add(Piece(" ", SpanKind.LITERAL))
+        pieces.add(piece(g, guesses, shift))
+        update()
+    }
+
+    private fun piece(g: SwipeGuess, guesses: List<SwipeGuess>, shift: Boolean): Piece {
+        if (g.lang == Lang.JA) return Piece(g.text, SpanKind.JA, guesses, shift)
+        return Piece(if (shift) g.text.replaceFirstChar { it.uppercaseChar() } else g.text, SpanKind.EN, guesses, shift)
+    }
+
+    /** Two English words in a row get a space between them. */
+    private fun needsSpace(): Boolean {
+        val before = if (isEmpty) editor.before(1).lastOrNull() else composing.lastOrNull()
+        return before != null && (Converter.isLetter(before) || before in ",.!?;:" && (isEmpty || context() == Lang.EN))
+    }
+
+    /** Returns false when there is nothing being typed, so the caller writes the space itself. */
+    fun space(): Boolean {
+        if (isEmpty) return false
+        if (selected < 0 && endsInEnglish()) {
+            pieces.add(Piece(" ", SpanKind.LITERAL))
+            update()
+        } else if (choices.size > 1) {
+            select((selected + 1) % choices.size)
+        } else {
+            commit()
+        }
+        return true
+    }
+
+    private fun endsInEnglish(): Boolean {
+        val last = conversion.segments.lastOrNull() ?: return false
+        return when (last.lang) {
+            Lang.EN -> last.tokens.last().lang != Lang.JA
+            Lang.JA -> false
+            // Digits and letters of an unfinished syllable follow the text before them.
+            Lang.OTHER -> context() != Lang.JA
+        }
+    }
+
+    /** Writes [mark] (`,` or `.`) in the style that fits the text, and commits. Other marks are written as they are. */
+    fun punctuate(mark: Char) {
+        val style = if (context() == Lang.EN) PunctuationStyle.HALF else punctuation
+        val c = when (mark) { ',' -> style.comma; '.' -> style.period; else -> mark }
+        commit()
+        editor.commit(c.toString())
+    }
+
+    /** Returns false when there is nothing to delete here. */
+    fun backspace(): Boolean {
+        val last = pieces.lastOrNull() ?: return false
+        if (selected >= 0) {
+            // First undo the choice.
+            pins.removeAll { it.start < activeEnd() && it.end > activeStart() }
+        } else if (last.kind == SpanKind.AUTO && last.text.length > 1) {
+            last.text = last.text.dropLast(1)
+        } else {
+            pieces.removeAt(pieces.lastIndex)
+        }
+        update()
+        return true
+    }
+
+    fun commit() {
+        if (isEmpty) return
+        if (learns) for (p in pins) {
+            engine.record(Token(p.start, p.end, p.choice.surface, p.choice.reading, p.choice.lang, 0, 0))
+        }
+        val text = composing
+        clear()
+        editor.commit(text)
+    }
+
+    /** Forgets the text being typed without writing it. */
+    fun clear() {
+        pieces.clear(); pins.clear()
+        input = ConverterInput(emptyList()); conversion = Conversion(emptyList(), 0)
+        choices = emptyList(); selected = -1; active = 0
+    }
+
+    fun pick(index: Int) = select(index)
+
+    /** Moves the choice to the segment at character [offset] of the composed text. */
+    fun focus(offset: Int) {
+        var at = 0
+        for ((i, s) in conversion.segments.withIndex()) {
+            at += s.surface.length
+            if (offset < at || i == conversion.segments.lastIndex) {
+                if (i != active) { active = i; selected = -1; refreshChoices(); show() }
+                return
+            }
+        }
+    }
+
+    private fun activeStart() = conversion.segments.getOrNull(active)?.start ?: 0
+    private fun activeEnd() = conversion.segments.getOrNull(active)?.end ?: 0
+
+    private fun select(index: Int) {
+        val choice = choices.getOrNull(index) ?: return
+        when (val p = choice.pick) {
+            is Pick.Write -> {
+                val start = activeStart()
+                val end = activeEnd()
+                pins.removeAll { it.start < end && it.end > start }
+                pins.add(Pin(start, end, p.candidate))
+                convert()
+                active = conversion.segments.indexOfFirst { it.start <= start && start < it.end }.coerceAtLeast(0)
+                selected = index
+                show()
+            }
+            is Pick.Retrace -> {
+                val last = pieces.removeAt(pieces.lastIndex)
+                if (last.guesses.isEmpty()) { pieces.add(last); return }
+                pieces.add(piece(p.guess, last.guesses, last.shift))
+                if (learns) engine.record(Token(0, 0, p.guess.text, p.guess.text, p.guess.lang, 0, 0))
+                update()
+            }
+        }
+    }
+
+    private fun convert() {
+        input = ConverterInput(pieces.map { Span(it.text, it.kind) }, pins.toList(), editorContext())
+        conversion = engine.convert(input)
+    }
+
+    /** After the input changed: convert again and offer choices for the last segment. */
+    private fun update() {
+        val length = pieces.sumOf { it.text.length }
+        pins.removeAll { it.end > length }
+        if (isEmpty) {
+            clear()
+            editor.compose("", 0, 0)
+            return
+        }
+        convert()
+        commitOldest()
+        active = conversion.segments.lastIndex
+        while (active > 0 && conversion.segments[active].surface.isBlank()) active--
+        selected = -1
+        refreshChoices()
+        show()
+    }
+
+    /** Keeps the text being typed short by committing whole pieces from the front. */
+    private fun commitOldest() {
+        if (input.text.length <= MAX_INPUT) return
+        var cut = 0
+        var surface = 0
+        for (s in conversion.segments) {
+            if (input.text.length - s.end < KEEP_INPUT) break
+            cut = s.end
+            surface += s.surface.length
+        }
+        if (cut == 0) return
+        val text = composing.substring(0, surface)
+        var left = cut
+        while (left > 0) {
+            val p = pieces.first()
+            if (p.text.length <= left) { left -= p.text.length; pieces.removeAt(0) } else {
+                // An English trace is one segment, so only letters and kana are ever split.
+                pieces[0] = Piece(p.text.substring(left), p.kind)
+                left = 0
+            }
+        }
+        val moved = pins.filter { it.start >= cut }.map { Pin(it.start - cut, it.end - cut, it.choice) }
+        pins.clear(); pins.addAll(moved)
+        editor.commit(text)
+        convert()
+    }
+
+    private fun refreshChoices() {
+        val segment = conversion.segments.getOrNull(active)
+        if (segment == null) { choices = emptyList(); return }
+        val writes = engine.candidates(input, conversion, active).map { Choice(it.surface, Pick.Write(it)) }
+        val last = pieces.last()
+        val retraces = if (active == conversion.segments.lastIndex || segment.end == input.text.length) {
+            last.guesses.filter { !it.text.equals(last.text, ignoreCase = true) }
+                .take(MAX_RETRACES).map { Choice(preview(it), Pick.Retrace(it)) }
+        } else emptyList()
+        // Right after a trace, a wrong word is more likely than a wrong spelling of the right word.
+        val seen = HashSet<String>()
+        choices = (writes.take(LEADING_WRITES) + retraces + writes.drop(LEADING_WRITES)).filter { seen.add(it.text) }
+    }
+
+    /** How a guess would look when converted on its own. */
+    private fun preview(g: SwipeGuess): String =
+        if (g.lang == Lang.EN) g.text
+        else engine.convert(ConverterInput(listOf(Span(g.text, SpanKind.JA)))).surface
+
+    private fun show() {
+        var from = 0
+        for (i in 0 until active) from += conversion.segments[i].surface.length
+        val to = from + (conversion.segments.getOrNull(active)?.surface?.length ?: 0)
+        editor.compose(composing, from, to)
+    }
+
+    companion object {
+        private const val MAX_INPUT = 60
+        private const val KEEP_INPUT = 30
+        private const val MAX_RETRACES = 6
+        private const val LEADING_WRITES = 2
+    }
+}

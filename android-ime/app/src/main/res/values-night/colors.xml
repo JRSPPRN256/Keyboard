@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="board">#1B1E23</color>
+    <color name="key">#343942</color>
+    <color name="key_special">#262A31</color>
+    <color name="key_pressed">#4E5663</color>
+    <color name="key_accent">#58B4BD</color>
+    <color name="on_accent">#0E2427</color>
+    <color name="text">#ECEFF3</color>
+    <color name="text_dim">#98A1AF</color>
+    <color name="trail">#CC58B4BD</color>
+    <color name="chosen">#2C5B60</color>
+</resources>
