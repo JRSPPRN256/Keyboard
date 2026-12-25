@@ -28,6 +28,7 @@ class DictionaryBuilder(private val source: File, private val extraEnglish: File
     private val english = idOf("名詞", "サ変接続")
     private val attaches = BooleanArray(parts.size)
     private val follows = BooleanArray(parts.size)
+    private val suru = BooleanArray(parts.size)
 
     init {
         for (p in parts) {
@@ -35,6 +36,8 @@ class DictionaryBuilder(private val source: File, private val extraEnglish: File
             attaches[p.id] = a == "助詞" || a == "助動詞" || b == "接尾" || b == "非自立" && a != "名詞"
             // "koto" and "mono" start a phrase of their own, but people trace them with the verb before.
             follows[p.id] = attaches[p.id] || a == "名詞" && b == "非自立"
+            // "suru" is a verb of its own, and it is also traced with the noun before it.
+            suru[p.id] = a == "動詞" && b == "自立" && p.feature[4] == "サ変・スル"
         }
     }
 
@@ -47,8 +50,8 @@ class DictionaryBuilder(private val source: File, private val extraEnglish: File
         write(out, "ja", JaDictionary.build(japanese))
         write(out, "en", EnDictionary.build(words.map { it.word }, english))
         val (functional, content) = japanese.partition { follows[it.lid] }
-        write(out, "trace-ja", LetterTrie.build(trace(content, MAX_CONTENT_COST)))
-        write(out, "trace-fn", LetterTrie.build(trace(functional, MAX_FUNCTIONAL_COST).map { it.reversed() }))
+        write(out, "trace-ja", LetterTrie.build(trace(content, MAX_CONTENT_COST, MAX_PARTS)))
+        write(out, "trace-fn", LetterTrie.build(trace(functional + content.filter { suru[it.lid] }, MAX_FUNCTIONAL_COST, Int.MAX_VALUE).map { it.reversed() }))
         write(out, "trace-en", EnDictionary.buildTrace(words.filter { !it.offensive && it.word.key.length > 1 }.map { it.word }, english))
     }
 
@@ -117,12 +120,15 @@ class DictionaryBuilder(private val source: File, private val extraEnglish: File
         return best.values.toList()
     }
 
-    /** One traced form per reading and part of speech: which kanji it becomes is decided later. */
-    private fun trace(words: List<JaWord>, maxCost: Int): List<TraceWord> {
+    /**
+     * One traced form per reading and part of speech: which kanji it becomes is decided later.
+     * Particles and endings need every part of speech, because only the words around them tell which one it is.
+     */
+    private fun trace(words: List<JaWord>, maxCost: Int, maxParts: Int): List<TraceWord> {
         val out = ArrayList<TraceWord>()
         for ((reading, group) in words.filter { it.cost <= maxCost && it.reading.length <= MAX_TRACED_KANA }.groupBy { it.reading }) {
             val variants = Romaji.traceVariants(reading)
-            for (w in group.sortedBy { it.cost }.distinctBy { it.lid to it.rid }.take(MAX_PARTS)) {
+            for (w in group.sortedBy { it.cost }.distinctBy { it.lid to it.rid }.take(maxParts)) {
                 for (v in variants) out.add(TraceWord(v, reading, w.lid, w.rid, w.cost))
             }
         }

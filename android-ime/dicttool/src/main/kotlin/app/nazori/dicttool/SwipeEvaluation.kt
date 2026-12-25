@@ -3,18 +3,21 @@ package app.nazori.dicttool
 import app.nazori.engine.EnDictionary
 import app.nazori.engine.EngineData
 import app.nazori.engine.Grammar
+import app.nazori.engine.Kana
 import app.nazori.engine.KeyLayout
 import app.nazori.engine.LetterTrie
+import app.nazori.engine.Romaji
 import app.nazori.engine.SwipeDecoder
 import app.nazori.engine.SwipeGuess
 import app.nazori.engine.SwipeWeights
+import java.io.File
 import java.util.Random
 import java.util.stream.IntStream
 import kotlin.math.exp
 
 /** How often the traced word comes first, over simulated traces of words drawn by frequency. */
 class SwipeEvaluation(private val data: EngineData) {
-    enum class Kind(val title: String) { WORD("日本語の単語"), PHRASE("日本語の単語＋助詞など"), ENGLISH("英単語") }
+    enum class Kind(val title: String) { WORD("日本語の単語"), PHRASE("日本語の単語＋助詞など"), ENGLISH("英単語"), CORPUS("例文の日本語の文節") }
 
     class Target(val letters: String, val text: String, val kind: Kind)
 
@@ -26,20 +29,32 @@ class SwipeEvaluation(private val data: EngineData) {
         val slowest = results.maxOf { it.milliseconds }
     }
 
-    fun run(count: Int, seed: Long, misses: Boolean) {
-        val targets = Kind.entries.associateWith { targets(it, count, seed) }
+    fun run(count: Int, seed: Long, misses: Boolean, corpus: File?) {
+        val targets = Kind.entries.filter { it != Kind.CORPUS }.associateWith { targets(it, count, seed) } +
+            if (corpus == null) emptyMap() else mapOf(Kind.CORPUS to phrases(corpus, count, seed))
         println("| 配列 | ばらつき | 種類 | 1位 | 3位以内 | 5位以内 |")
         println("|---|---|---|---|---|---|")
-        for (layout in listOf(KeyLayout.SWIPE, KeyLayout.QWERTY)) for (spread in listOf(0.15f, 0.25f, 0.35f)) for (kind in Kind.entries) {
-            val s = score(layout, spread, targets.getValue(kind))
+        for (layout in listOf(KeyLayout.SWIPE, KeyLayout.QWERTY)) for (spread in listOf(0.15f, 0.25f, 0.35f)) for ((kind, list) in targets) {
+            val s = score(layout, spread, list)
             println("| ${layout.name} | $spread | ${kind.title} | %.1f%% | %.1f%% | %.1f%% |".format(s.within(1) * 100, s.within(3) * 100, s.within(5) * 100))
             if (misses && layout == KeyLayout.SWIPE && spread == 0.25f) for (r in s.results) if (r.rank > 0) {
                 println("  ${r.target.text} (${r.target.letters}) ${r.rank}: " + r.guesses.take(6).joinToString(" ") { "${it.text}=%.1f/%.1f".format(it.score, it.shape) })
             }
         }
         // One at a time, after the runs above have warmed up the code.
-        val one = score(KeyLayout.SWIPE, 0.25f, targets.values.flatten().take(3 * count), parallel = false)
+        val one = score(KeyLayout.SWIPE, 0.25f, targets.values.flatten(), parallel = false)
         println("1筆あたり（1スレッド）: 平均 %.1f ms，最大 %.1f ms".format(one.mean, one.slowest))
+    }
+
+    /** The guesses for a trace that goes right through the keys of [letters]. */
+    fun exact(letters: String): List<SwipeGuess> {
+        val keys = KeyLayout.SWIPE.geometry(108f, 150f)
+        val trace = SwipeSimulator(keys, 0f, 1).draw(EnDictionary.mergeRuns(letters))
+        return decoder(SwipeWeights()).decode(trace.x, trace.y, trace.x.size, keys)
+    }
+
+    fun show(letters: List<String>) {
+        for (l in letters) println("$l: " + exact(l).joinToString(" ") { "${it.text}=%.1f/%.1f".format(it.score, it.shape) })
     }
 
     fun score(layout: KeyLayout, spread: Float, targets: List<Target>, weights: SwipeWeights = SwipeWeights(), parallel: Boolean = true): Score {
@@ -85,6 +100,14 @@ class SwipeEvaluation(private val data: EngineData) {
         val at = sums.binarySearch(random.nextDouble() * total)
         return words[(if (at < 0) -at - 1 else at).coerceAtMost(words.size - 1)]
     }
+
+    /** Phrases as they are written in a corpus: the readings in its `ja_*.tsv` files have a space between them. */
+    fun phrases(corpus: File, count: Int, seed: Long): List<Target> =
+        corpus.listFiles().orEmpty().filter { it.name.startsWith("ja_") }.sortedBy { it.name }
+            .flatMap { f -> f.readLines().flatMap { it.substringAfter('\t', "").split(Regex("[ 、。？！，．]+")) } }
+            .filter { p -> p.isNotEmpty() && p.all { Kana.isKana(it) } }.distinct()
+            .mapNotNull { p -> Romaji.traceVariants(p).firstOrNull()?.takeIf { it.length >= 3 }?.let { Target(it, p, Kind.CORPUS) } }
+            .shuffled(Random(seed)).take(count)
 
     /** Words of three letters or more, drawn in proportion to how common they are. A phrase gets an ending that fits it. */
     fun targets(kind: Kind, count: Int, seed: Long): List<Target> {

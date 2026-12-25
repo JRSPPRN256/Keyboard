@@ -1,5 +1,6 @@
 package app.nazori.engine
 
+import java.util.PriorityQueue
 import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
@@ -295,6 +296,9 @@ class SwipeDecoder(
             /** Cost of drawing it to the end of the trace, from being at its first key at each point. */
             val row: FloatArray,
             val lid: Int, val language: Float, val text: String, val path: Float,
+            val letters: Int, val chain: Int,
+            /** Cost against what an ending of this length may cost. Lower is better. */
+            val rank: Float,
         ) {
             private val after = arrayOfNulls<FloatArray>(26)
 
@@ -328,26 +332,34 @@ class SwipeDecoder(
         /** Walks the endings backwards from the end of the trace, and then what can come before them. */
         private inner class Endings(private val trie: LetterTrie) {
             private val found = ArrayList<Ending>()
-            private val least = ArrayList<Float>()
+            private val open = PriorityQueue<Ending>(compareBy { it.rank })
+            private val back = Array(MAX_ENDING_LETTERS + 1) { FloatArray(size) }
 
             fun find(): List<Ending> {
-                walk(null, 1)
-                return found.indices.sortedBy { least[it] }.take(MAX_ENDINGS).map { found[it] }
+                walk(null)
+                // The best endings are extended first, so that a long trace takes no more time than this allows.
+                var left = MAX_EXTENDED
+                while (left-- > 0) walk(open.poll() ?: break)
+                return found.sortedBy { it.rank }.take(MAX_ENDINGS)
             }
 
-            private fun walk(next: Ending?, chain: Int) {
-                val back = Array(MAX_ENDING_LETTERS + 1) { FloatArray(size) }
+            private fun walk(next: Ending?) {
                 val soFar = next?.language ?: 0f
+                val letters = next?.letters ?: 0
+                val chain = (next?.chain ?: 0) + 1
 
                 fun visit(node: Int, depth: Int, key: Int, path: Float, lowest: Float) {
-                    if (lowest + soFar + language(trie.minCost(node)) > ENDING_LIMIT) return
-                    for (w in trie.wordStart(node) until min(trie.wordStart(node + 1), trie.wordStart(node) + MAX_WORDS)) {
+                    // A longer ending has more letters to be off by.
+                    val limit = ENDING_LIMIT + ENDING_LETTER * (letters + depth)
+                    if (lowest + soFar + language(trie.minCost(node)) > limit) return
+                    var row: FloatArray? = null
+                    for (w in trie.wordStart(node) until trie.wordStart(node + 1)) {
                         val all = soFar + language(trie.cost(w) + grammar.cost(trie.rid(w), next?.lid ?: 0))
-                        if (lowest + all > ENDING_LIMIT) continue
-                        val e = Ending(key, back[depth].copyOf(), trie.lid(w), all, trie.text(w) + (next?.text ?: ""), path)
+                        if (lowest + all > limit) continue
+                        if (row == null) row = back[depth].copyOf()
+                        val e = Ending(key, row, trie.lid(w), all, trie.text(w) + (next?.text ?: ""), path, letters + depth, chain, lowest + all - limit)
                         found.add(e)
-                        least.add(lowest + all)
-                        if (chain < MAX_CHAIN) walk(e, chain + 1)
+                        if (chain < MAX_CHAIN) open.add(e)
                     }
                     if (depth >= MAX_ENDING_LETTERS) return
                     for (c in trie.firstChild(node) until trie.firstChild(node + 1)) {
@@ -386,9 +398,11 @@ class SwipeDecoder(
         /** Guesses this much worse than the best one are still offered. */
         private const val MARGIN = 5f
 
-        /** Endings that cost more than this are not tried. */
-        private const val ENDING_LIMIT = 7f
-        private const val MAX_ENDINGS = 400
+        /** Endings that cost more than this, and a little for each letter, are not tried. */
+        private const val ENDING_LIMIT = 6f
+        private const val ENDING_LETTER = 0.3f
+        private const val MAX_ENDINGS = 500
+        private const val MAX_EXTENDED = 150
         private const val MAX_CHAIN = 5
         private const val MAX_WORDS = 4
         private const val MAX_ENDING_LETTERS = 14

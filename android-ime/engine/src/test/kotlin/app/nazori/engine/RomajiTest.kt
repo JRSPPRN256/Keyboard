@@ -19,6 +19,7 @@ class RomajiTest {
 
     @Test fun traceMergesRunsAndSkipsLongVowels() {
         assertEquals(listOf("gako"), Romaji.traceVariants("がっこ"))
+        assertEquals(listOf("na"), Romaji.traceVariants("なっ"))
         assertEquals(listOf("kohi"), Romaji.traceVariants("こーひー"))
         assertEquals(listOf("kona"), Romaji.traceVariants("こんな"))
     }
@@ -31,7 +32,8 @@ class RomajiTest {
 
     @Test fun everyKanaHasATraceSpelling() {
         for (c in 'ぁ'..'ゔ') {
-            if (c in "ゐゑゎ") continue
+            // っ has no letter of its own: it is traced as part of the word around it.
+            if (c in "ゐゑゎっ") continue
             assertTrue("$c", Romaji.traceVariants("$c").isNotEmpty())
         }
     }

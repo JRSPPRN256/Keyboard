@@ -148,10 +148,11 @@ object Romaji {
         }
         // One choice per kind of unit: a person writes し the same way everywhere in a word.
         val kinds = LinkedHashMap<String, List<String>>()
-        for ((n, u) in units.withIndex()) {
+        for (u in units) {
             if (u in kinds) continue
             kinds[u] = when {
-                u == "っ" -> if (n == units.lastIndex) listOf("xtu", "ltu") else listOf("")
+                // Also at the end: a verb stem such as なっ is traced as part of なった.
+                u == "っ" -> listOf("")
                 else -> traceSpellings[u] ?: return emptyList()
             }
         }
@@ -161,9 +162,8 @@ object Romaji {
         val index = names.withIndex().associate { (n, k) -> k to n }
         while (true) {
             val sb = StringBuilder()
-            for ((n, u) in units.withIndex()) {
-                val spelling = if (u == "っ" && n != units.lastIndex) "" else kinds.getValue(u)[pick[index.getValue(u)]]
-                for (c in spelling) if (sb.isEmpty() || sb.last() != c) sb.append(c)
+            for (u in units) {
+                for (c in kinds.getValue(u)[pick[index.getValue(u)]]) if (sb.isEmpty() || sb.last() != c) sb.append(c)
             }
             if (sb.isNotEmpty()) out.add(sb.toString())
             if (out.size >= max) break

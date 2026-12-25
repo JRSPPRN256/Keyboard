@@ -21,15 +21,14 @@ internal fun Activity.padForBars(root: View) {
     if (Build.VERSION.SDK_INT < 30) return
     val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     // Dark icons on the light background. The controller exists once the window has its decor view.
-    window.decorView.windowInsetsController?.setSystemBarsAppearance(if (night) 0 else LIGHT_BARS, LIGHT_BARS)
+    val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+    window.decorView.windowInsetsController?.setSystemBarsAppearance(if (night) 0 else light, light)
     root.setOnApplyWindowInsetsListener { v, insets ->
         val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
         v.setPadding(side + i.left, side + i.top, side + i.right, side + i.bottom)
         WindowInsets.CONSUMED
     }
 }
-
-private const val LIGHT_BARS = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 
 internal fun LinearLayout.title(text: String) = addView(TextView(context).apply {
     this.text = text

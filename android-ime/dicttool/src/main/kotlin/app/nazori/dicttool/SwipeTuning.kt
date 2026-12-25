@@ -10,7 +10,7 @@ import app.nazori.engine.SwipeWeights
  */
 class SwipeTuning(data: EngineData, count: Int, seed: Long) {
     private val evaluation = SwipeEvaluation(data)
-    private val targets = SwipeEvaluation.Kind.entries.map { evaluation.targets(it, count, seed) }
+    private val targets = SwipeEvaluation.Kind.entries.filter { it != SwipeEvaluation.Kind.CORPUS }.map { evaluation.targets(it, count, seed) }
 
     /** keySigma, endSigma, lineSigma, lineWeight, lineCap, lengthSigma, lengthSlack, language */
     private var best = SwipeWeights().let { floatArrayOf(it.keySigma, it.endSigma, it.lineSigma, it.lineWeight, it.lineCap, it.lengthSigma, it.lengthSlack, it.language) }
