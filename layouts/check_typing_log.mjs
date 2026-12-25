@@ -19,7 +19,10 @@ export function check(session) {
   const down = session.events.filter((e) => e.type === 'down' && e.repeat !== '1').length;
   const up = session.events.filter((e) => e.type === 'up').length;
   if (Math.abs(down - up) > Math.max(20, down * 0.02)) problems.push(`down（${down}）と up（${up}）の数が合わない`);
-  if (session.events.some((e, i) => i > 0 && Number(e.t_ms) < Number(session.events[i - 1].t_ms))) problems.push('時刻が逆戻りしている');
+  // The clock starts again when the page is reloaded, so only the order inside a trial matters.
+  if (session.events.some((e, i) => i > 0 && e.trial_id === session.events[i - 1].trial_id && Number(e.t_ms) < Number(session.events[i - 1].t_ms))) {
+    problems.push('試行の中で時刻が逆戻りしている');
+  }
   const empty = ok.filter((t) => t.presses.length === 0);
   if (empty.length) problems.push(`打鍵のない試行が${empty.length}件ある`);
 

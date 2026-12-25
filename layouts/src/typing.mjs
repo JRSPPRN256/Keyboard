@@ -44,10 +44,11 @@ export function toSession(eventRows, trialRows, info) {
     byTrial.get(e.trial_id).push(event);
   }
   const trials = trialRows.map((t) => ({
-    ...t, ok: t.valid === '1', effort: t.effort === '' ? null : Number(t.effort),
+    // A trial without an end was cut off by starting another task.
+    ...t, ok: t.valid === '1' && t.end_ms !== '', effort: t.effort === '' ? null : Number(t.effort),
     positions: t.keys.split(' ').filter(Boolean).map((k) => positionOf.get(k) ?? -1),
-    // Presses only: a held key repeats, and that is not a new press.
-    presses: (byTrial.get(t.trial_id) ?? []).filter((e) => e.type === 'down' && e.repeat !== '1'),
+    // Presses only: a held key repeats, and that is not a new press. Shift and other modifiers have long names.
+    presses: (byTrial.get(t.trial_id) ?? []).filter((e) => e.type === 'down' && e.repeat !== '1' && e.key.length === 1),
     ups: (byTrial.get(t.trial_id) ?? []).filter((e) => e.type === 'up').length,
   }));
   return { info, trials, events: eventRows };
