@@ -3,17 +3,22 @@
 import { availableParallelism } from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
-import { Trie, drawWords, simulate } from './decoder.mjs';
+import { Trie, simulate } from './decoder.mjs';
 import { annealSwipe } from './optimize.mjs';
 import { Lexicon, geometry } from './swipe.mjs';
 
 export class Pool {
-  /** [lexicons] is { name: [{ trace, weight }] }. Two threads are left for the person at the computer. */
-  constructor(lexicons, threads = Math.max(1, availableParallelism() - 2)) {
+  /**
+   * [lexicons] is { name: [{ trace, weight }] } for the search. [tries] is { name: { trie, tokens } } for the
+   * recognition test: a trie from buildTrie, and the traces to recognise.
+   * Two threads are left for the person at the computer.
+   */
+  constructor({ lexicons = {}, tries = {} }, threads = Math.max(1, availableParallelism() - 2)) {
+    this.tries = tries;
     this.waiting = [];
     this.idle = [];
     this.workers = Array.from({ length: threads }, () => {
-      const w = new Worker(fileURLToPath(import.meta.url), { workerData: { lexicons } });
+      const w = new Worker(fileURLToPath(import.meta.url), { workerData: { lexicons, tries } });
       w.on('message', ({ result, error }) => {
         const { resolve, reject } = w.job;
         w.job = null;
@@ -39,11 +44,12 @@ export class Pool {
     return new Promise((resolve, reject) => { this.waiting.push({ task, resolve, reject }); this.next(); });
   }
 
-  /** Recognition of [count] noisy traces on one layout, spread over the threads. */
-  async simulate({ lexicon, rows, count, sigma, rounding = 0, seed = 1, aspect, weights }) {
-    const parts = Math.min(this.workers.length, Math.ceil(count / 100));
+  /** Recognition of every token of a trie on one layout, spread over the threads. */
+  async simulate({ trie, rows, sigma, rounding, seed, aspect }) {
+    const count = this.tries[trie].tokens.length;
+    const parts = Math.min(this.workers.length * 2, Math.ceil(count / 50));
     const done = await Promise.all(Array.from({ length: parts }, (_, i) => this.run({
-      kind: 'simulate', lexicon, rows, count, sigma, rounding, seed, aspect, weights,
+      kind: 'simulate', trie, rows, sigma, rounding, seed, aspect,
       from: Math.floor((count * i) / parts), to: Math.floor((count * (i + 1)) / parts),
     })));
     return { first: Uint8Array.from(done.flatMap((d) => [...d.first])), three: Uint8Array.from(done.flatMap((d) => [...d.three])) };
@@ -54,12 +60,10 @@ export class Pool {
 
 if (!isMainThread && workerData?.lexicons) {
   const lexicons = Object.fromEntries(Object.entries(workerData.lexicons).map(([k, v]) => [k, new Lexicon(v)]));
-  const tries = new Map();
+  const tries = Object.fromEntries(Object.entries(workerData.tries).map(([k, v]) => [k, { trie: new Trie(v.trie), tokens: v.tokens }]));
   const jobs = {
-    simulate({ lexicon, rows, count, from, to, weights, aspect, ...options }) {
-      const id = lexicon + JSON.stringify(weights ?? null);
-      if (!tries.has(id)) tries.set(id, new Trie(lexicons[lexicon], weights));
-      return simulate(tries.get(id), geometry(rows, aspect), drawWords(lexicons[lexicon], count), { ...options, from, to });
+    simulate({ trie, rows, aspect, ...options }) {
+      return simulate(tries[trie].trie, geometry(rows, aspect), tries[trie].tokens, options);
     },
     anneal({ lexicon, ...options }) { return annealSwipe({ lexicon: lexicons[lexicon], ...options }); },
   };

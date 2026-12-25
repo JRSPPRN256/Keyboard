@@ -61,18 +61,56 @@ export function keyStream(line, lang, style = HEPBURN) {
   return out;
 }
 
-/** The units swiped for one line: [{ lang, text, trace }]. One-letter traces are taps and are left out. */
+/**
+ * The units swiped for one line: [{ lang, text, trace, before }]. [before] is the language of the word before,
+ * or null at the start of the line. One-letter traces are taps and are left out.
+ */
 export function swipes(line, lang, style = HEPBURN) {
   // An apostrophe is added by the keyboard: "don't" is traced as dont.
   const text = line.replace(/(\p{L})['’](\p{L})/gu, '$1$2');
   const out = [];
+  let before = null;
   for (const u of pieces(text, lang)) {
     if (u.kind !== 'kana' && u.kind !== 'latin') continue;
     const trace = u.kind === 'kana' ? traced(u.text, style) : merge(u.text);
-    if (trace.length < 2) continue;
-    out.push({ lang: u.kind === 'kana' ? 'ja' : 'en', text: u.text, trace });
+    const unit = { lang: u.kind === 'kana' ? 'ja' : 'en', text: u.text, trace, before };
+    before = unit.lang;
+    if (trace.length >= 2) out.push(unit);
   }
   return out;
+}
+
+/**
+ * All swiped units of the corpus: [{ file, lang, trace, context, weight }]. Weights add up to 1, and every file has
+ * its genre's share. [half] 0 takes the lines with even numbers and 1 the others, so that a layout can be tested on
+ * text that the search has not seen.
+ */
+export function tokens(files, { half = null, style = HEPBURN } = {}) {
+  const out = [];
+  const total = files.reduce((a, f) => a + f.share, 0);
+  for (const f of files) {
+    const units = f.lines.filter((_, i) => half === null || i % 2 === half).flatMap((l) => swipes(l, f.lang, style));
+    for (const u of units) {
+      out.push({ file: f.name, lang: u.lang, trace: u.trace, context: u.before === null ? 0 : u.before === 'ja' ? 1 : 2, weight: f.share / total / units.length });
+    }
+  }
+  return out;
+}
+
+/** Up to [count] tokens of every file, evenly spaced, with the weight of the file spread over them. */
+export function sampleTokens(list, count) {
+  const files = new Map();
+  for (const t of list) {
+    if (!files.has(t.file)) files.set(t.file, []);
+    files.get(t.file).push(t);
+  }
+  return [...files.values()].flatMap((units) => {
+    if (units.length <= count) return units;
+    return Array.from({ length: count }, (_, i) => {
+      const t = units[Math.floor(((i + 0.5) * units.length) / count)];
+      return { ...t, weight: (t.weight * units.length) / count };
+    });
+  });
 }
 
 export function readLines(dir, file) {

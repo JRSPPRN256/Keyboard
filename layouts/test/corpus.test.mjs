@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { keyStream, sources, swipes } from '../src/corpus.mjs';
+import { keyStream, sampleTokens, sources, swipes, tokens } from '../src/corpus.mjs';
 import { KUNREI } from '../src/romaji.mjs';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
@@ -38,4 +38,22 @@ test('one clause is one swipe, split where the script changes', () => {
 
 test('English contractions are one swipe and single letters are taps', () => {
   assert.deepEqual(swipes("I don't see a book", 'en').map((u) => u.trace), ['dont', 'se', 'bok']);
+});
+
+test('a swipe knows the language of the word before it, also after a tapped letter', () => {
+  assert.deepEqual(swipes('\tきょうは a dayを', 'mixed').map((u) => [u.trace, u.before]), [['kyouha', null], ['day', 'en'], ['wo', 'en']]);
+});
+
+test('every file has its share of the tokens, in both halves and after sampling', () => {
+  const files = [
+    { name: 'a', lang: 'en', share: 0.3, lines: ['one two', 'three four five six', 'seven', 'eight nine'] },
+    { name: 'b', lang: 'en', share: 0.1, lines: ['on', 'in', 'at', 'by'] },
+  ];
+  for (const half of [0, 1, null]) {
+    for (const list of [tokens(files, { half }), sampleTokens(tokens(files, { half }), 2)]) {
+      near(list.filter((t) => t.file === 'a').reduce((s, t) => s + t.weight, 0), 0.75);
+      near(list.filter((t) => t.file === 'b').reduce((s, t) => s + t.weight, 0), 0.25);
+    }
+  }
+  assert.deepEqual(tokens(files, { half: 1 }).map((t) => t.trace), ['thre', 'four', 'five', 'six', 'eight', 'nine', 'in', 'by']);
 });

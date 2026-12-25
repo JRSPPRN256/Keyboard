@@ -1,13 +1,15 @@
 // Swipe recognition with simulated finger noise. The scoring is the one in the IME
-// (android-ime SwipeDecoder.kt, first weights), so an error rate here says what the IME would do
-// with the same words. Lengths are in key widths, costs in nats.
+// (android-ime SwipeDecoder.kt), so an error rate here says what the IME would do with the same words.
+// Lengths are in key widths, costs in nats.
 
 export const WEIGHTS = {
-  keySigma: 0.5, endSigma: 0.6, lineSigma: 0.45, lineWeight: 0.3, lineCap: 4,
-  lengthSigma: 0.6, lengthSlack: 0.12, language: 0.8,
+  keySigma: 0.5, endSigma: 0.45, lineSigma: 0.35, lineWeight: 0.22, lineCap: 7,
+  lengthSigma: 0.4, lengthSlack: 0.08, language: 0.5,
 };
-/** Finger noise in Conway and Sangaline (arXiv 1503.06300): 0.25 * sqrt(key area) in x and in y. */
-export const noiseSigma = (aspect) => 0.25 * Math.sqrt(aspect);
+/** What came before the word: nothing, Japanese or English. */
+export const CONTEXTS = ['start', 'ja', 'en'];
+/** Extra cost of a word in each language, for each of [CONTEXTS]. */
+const SWITCH = { ja: [0, 0, 2], en: [0.5, 2, 0] };
 
 const SPACING = 0.3;
 const MAX_POINTS = 96;
@@ -76,38 +78,75 @@ export function noisyTrace(keys, geo, rnd, sigma, rounding = 0) {
   return resample(x, y);
 }
 
-/** Letter trie over the traces of a lexicon, with each word's language cost. */
-export class Trie {
-  constructor(lexicon, weights = WEIGHTS) {
-    this.lexicon = lexicon;
-    this.weights = weights;
-    let nodes = 1;
-    for (let i = 0; i < lexicon.size; i++) nodes += lexicon.traces[i].length;
-    this.child = new Int32Array(nodes * 26).fill(-1);
-    this.word = new Int32Array(nodes).fill(-1);
-    this.prior = Float64Array.from(lexicon.weight, (p) => -weights.language * Math.log(p));
-    // The lowest word cost at or below each node: no word there can score better than shape + reachable.
-    this.reachable = new Float64Array(nodes).fill(Infinity);
-    let used = 1;
-    for (let i = 0; i < lexicon.size; i++) {
-      let node = 0;
-      this.reachable[0] = Math.min(this.reachable[0], this.prior[i]);
-      for (let j = lexicon.start[i]; j < lexicon.start[i + 1]; j++) {
-        const at = node * 26 + lexicon.keys[j];
-        if (this.child[at] < 0) this.child[at] = used++;
-        node = this.child[at];
-        this.reachable[node] = Math.min(this.reachable[node], this.prior[i]);
-      }
-      this.word[node] = i;
+const shared = (Type, length) => new Type(new SharedArrayBuffer(Type.BYTES_PER_ELEMENT * length));
+
+/**
+ * Letter trie over [words], each { trace, ja, en }: the cost of the word in Mozc's units as Japanese and as English,
+ * or undefined. The arrays are in shared memory, so that all threads use one copy.
+ * Children of node n are first[n] until first[n + 1].
+ */
+export function buildTrie(words, weights = WEIGHTS) {
+  const traces = words.map((w) => w.trace);
+  const order = [...traces.keys()].sort((i, j) => (traces[i] < traces[j] ? -1 : traces[i] > traces[j] ? 1 : 0));
+  const most = traces.reduce((a, t) => a + t.length, 1);
+  const letter = new Uint8Array(most);
+  const first = new Int32Array(most + 1);
+  const word = new Int32Array(most).fill(-1);
+  const from = new Int32Array(most);
+  const to = new Int32Array(most);
+  const depth = new Uint8Array(most);
+  to[0] = order.length;
+  let nodes = 1;
+  for (let n = 0; n < nodes; n++) {
+    first[n] = nodes;
+    let i = from[n];
+    const d = depth[n];
+    if (i < to[n] && traces[order[i]].length === d) word[n] = order[i++];
+    while (i < to[n]) {
+      const c = traces[order[i]].charCodeAt(d);
+      const start = i;
+      while (i < to[n] && traces[order[i]].charCodeAt(d) === c) i++;
+      letter[nodes] = c - 97; from[nodes] = start; to[nodes] = i; depth[nodes] = d + 1;
+      nodes++;
     }
+  }
+  first[nodes] = nodes;
+  const data = {
+    weights, size: words.length, letter: shared(Uint8Array, nodes), first: shared(Int32Array, nodes + 1), word: shared(Int32Array, nodes), prior: [], least: [],
+  };
+  data.letter.set(letter.subarray(0, nodes));
+  data.first.set(first.subarray(0, nodes + 1));
+  data.word.set(word.subarray(0, nodes));
+  CONTEXTS.forEach((_, c) => {
+    const prior = shared(Float64Array, words.length);
+    words.forEach((w, i) => {
+      prior[i] = Math.min(...['ja', 'en'].filter((l) => w[l] !== undefined).map((l) => (weights.language * w[l]) / 500 + SWITCH[l][c]));
+    });
+    // The lowest word cost at or below each node: no word there can score better than shape + least.
+    const least = shared(Float64Array, nodes);
+    for (let n = nodes - 1; n >= 0; n--) {
+      least[n] = word[n] < 0 ? Infinity : prior[word[n]];
+      for (let k = first[n]; k < first[n + 1]; k++) if (least[k] < least[n]) least[n] = least[k];
+    }
+    data.prior.push(prior);
+    data.least.push(least);
+  });
+  return data;
+}
+
+export class Trie {
+  constructor(data) {
+    this.data = data;
     this.rows = new Float64Array((MAX_DEPTH + 1) * MAX_POINTS);
   }
 
-  /** The [count] best words for a trace: [{ word, score, shape }], best first. */
-  decode(trace, geo, count = 3) {
-    const w = this.weights;
+  /** The [count] best words for a trace: [{ word, score, shape }], best first. [context] is a number in CONTEXTS. */
+  decode(trace, geo, { count = 3, context = 0 } = {}) {
+    const { rows } = this;
+    const { letter, first, word, weights: w } = this.data;
+    const prior = this.data.prior[context];
+    const reachable = this.data.least[context];
     const n = trace.x.length;
-    const { child, word, prior, reachable, rows } = this;
     const hits = new Array(26);
     const lines = new Array(26 * 26);
     const hit = (k) => {
@@ -164,9 +203,8 @@ export class Trie {
       // The lowest cost of each child first. The children with the lowest cost are followed first, because
       // a good word found early lets more branches be dropped.
       const next = [];
-      for (let k = 0; k < 26; k++) {
-        const c = child[node * 26 + k];
-        if (c < 0) continue;
+      for (let c = first[node]; c < first[node + 1]; c++) {
+        const k = letter[c];
         const h = hit(k);
         const l = line(key, k);
         let arrive = INFINITE;
@@ -203,46 +241,33 @@ export class Trie {
       }
     };
     const starts = [];
-    for (let k = 0; k < 26; k++) if (child[k] >= 0) starts.push({ k, first: hit(k)[0] });
-    starts.sort((a, b) => a.first - b.first);
-    for (const { k, first } of starts) {
-      if (first > LIMIT || first + reachable[child[k]] >= worst) continue;
+    for (let c = first[0]; c < first[1]; c++) starts.push({ c, at: hit(letter[c])[0] });
+    starts.sort((a, b) => a.at - b.at);
+    for (const { c, at } of starts) {
+      if (at > LIMIT || at + reachable[c] >= worst) continue;
       rows.fill(INFINITE, MAX_POINTS, MAX_POINTS + n);
-      rows[MAX_POINTS] = first;
-      visit(child[k], 1, k, 0);
+      rows[MAX_POINTS] = at;
+      visit(c, 1, letter[c], 0);
     }
     return best;
   }
 }
 
-/** Word numbers for a test, drawn by frequency with evenly spaced draws, which vary less than independent ones. */
-export function drawWords(lexicon, count) {
-  const out = new Int32Array(count);
-  let i = 0;
-  let sum = lexicon.weight[0];
-  for (let n = 0; n < count; n++) {
-    const at = (n + 0.5) / count;
-    while (sum < at && i < lexicon.size - 1) sum += lexicon.weight[++i];
-    out[n] = i;
-  }
-  return out;
-}
-
 /**
- * Recognises [draws] noisy traces per layout. Trace number n has the same word and the same noise on every
- * layout. Returns 1 for each trace whose word is first, and 1 for each whose word is among the first three.
+ * Recognises one noisy trace of every token, { trace, word, context }, where word is its number in the trie.
+ * Token number n gets the same noise on every layout. Returns 1 for each token whose word comes first, and 1 for
+ * each whose word is among the first three.
  */
-export function simulate(trie, geo, draws, { sigma, rounding = 0, seed = 1, from = 0, to = draws.length } = {}) {
-  const { lexicon } = trie;
+export function simulate(trie, geo, tokens, { sigma, rounding = 0, seed = 1, from = 0, to = tokens.length } = {}) {
   const first = new Uint8Array(to - from);
   const three = new Uint8Array(to - from);
   for (let n = from; n < to; n++) {
-    const i = draws[n];
-    const keys = lexicon.keys.subarray(lexicon.start[i], lexicon.start[i + 1]);
+    const { trace: letters, word, context } = tokens[n];
+    const keys = Uint8Array.from(letters, (c) => c.charCodeAt(0) - 97);
     const trace = noisyTrace(keys, geo, random(seed * 1000003 + n), sigma, rounding);
-    const found = trie.decode(trace, geo, 3);
-    first[n - from] = found[0]?.word === i ? 1 : 0;
-    three[n - from] = found.some((f) => f.word === i) ? 1 : 0;
+    const found = trie.decode(trace, geo, { context });
+    first[n - from] = found[0]?.word === word ? 1 : 0;
+    three[n - from] = found.some((f) => f.word === word) ? 1 : 0;
   }
   return { first, three };
 }
