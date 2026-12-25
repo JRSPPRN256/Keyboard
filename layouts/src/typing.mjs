@@ -1,5 +1,5 @@
-// Reads one typing session (events.csv, trials.csv, session.json; see SPEC_FOR_MUSE.md) and measures
-// what the fingers can do: tap speed, moves with one finger, two-finger speed, and reach of every key.
+// Reads one typing session (events.csv, trials.csv, session.json; see DATA.md) and measures
+// how fast every finger taps.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

@@ -91,17 +91,31 @@ async function near({ pool, save, lexicon }) {
   }
 }
 
-/** Simulates the most promising layouts on the text of the search. */
+/**
+ * The most promising results of the search, at most [each] from one run, because one run ends in near copies.
+ * Runs for speed alone (price 0) have no estimate of misreadings, so they are left out.
+ */
+export function promising(found, each = 2) {
+  const taken = new Map();
+  return found.filter((l) => l.price > 0).map((l) => ({ ...l, cost: l.ms + RISK_MS * l.risk })).sort((a, b) => a.cost - b.cost).filter((l) => {
+    const run = `${l.price} ${l.seed}`;
+    taken.set(run, (taken.get(run) ?? 0) + 1);
+    return taken.get(run) <= each;
+  });
+}
+
+/** Simulates the most promising layouts on the text of the search. Layouts that are already in swipe_rank are kept. */
 async function rank({ pool, save, load, lexicon, sample, limit }) {
   const list = new Map();
   const add = (rows, from) => { if (!list.has(canonical(rows))) list.set(canonical(rows), { rows, from }); };
   add(SWIPE.jun.rows, 'jun');
   add(SWIPE.qwerty.rows, 'qwerty');
   for (const l of load('swipe_near') ?? []) for (const b of l.best.slice(0, 4)) add(b.rows, `near ${l.count}`);
-  const found = (load('swipe_search') ?? []).map((l) => ({ ...l, cost: l.ms + RISK_MS * l.risk })).sort((a, b) => a.cost - b.cost);
-  for (const l of found) if (list.size < limit) add(l.rows, `search ${l.price.toFixed(0)}`);
-  const out = [];
-  for (const l of list.values()) {
+  for (const l of promising(load('swipe_search') ?? [])) if (list.size < limit) add(l.rows, `search ${l.price.toFixed(0)}`);
+  const out = load('swipe_rank') ?? [];
+  const done = new Set(out.map((l) => canonical(l.rows)));
+  for (const [id, l] of list) {
+    if (done.has(id)) continue;
     const ms = speed(lexicon, geometry(l.rows)).ms;
     const e = errors(sample.search, await pool.simulate({ trie: 'search', rows: l.rows, ...NOISE, seed: 1 }));
     out.push({ ...l, ms, ...e, total: total(ms, e) });

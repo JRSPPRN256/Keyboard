@@ -1,4 +1,4 @@
-// Reads the genre corpora described in SPEC_FOR_MUSE.md and turns them into what the evaluations need:
+// Reads the genre corpora described in DATA.md and turns them into what the evaluations need:
 // key streams for the physical keyboard, and swiped units with their frequencies for the phone.
 
 import { existsSync, readFileSync } from 'node:fs';
