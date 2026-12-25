@@ -49,7 +49,7 @@ class BuilderTest {
 
     @Test fun genresKeepTheirOwnWords() {
         val g = GenreBuilder(Dictionaries.load(build()))
-        val sport = g.count("今日の検索．今日！".repeat(5) + " Rebounder rebounder google")
+        val sport = g.count(List(5) { "今日で検索。今日！\tきょうで けんさく。 きょう！" } + "Rebounder rebounder google" + "今日\tこんにち")
         assertEquals(10, sport["きょう\t今日"])
         assertEquals(2, sport["rebounder\trebounder"])
         assertEquals(1, sport["google\tGoogle"])

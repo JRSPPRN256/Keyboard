@@ -44,7 +44,7 @@ APKは `app/build/outputs/apk/release/app-release.apk` にできます．署名�
 
 ## ジャンルの傾向
 
-ジャンルごとの文章を `corpus_genre/<ジャンル名>.txt` に置いて，次のコマンドで加点表を作ります．
+ジャンルごとの文章（`ja_<ジャンル名>.tsv` と `en_<ジャンル名>.txt`）から，次のコマンドで加点表を作ります．`.tsv` は「表記」と「読み」をタブで区切った形式です．
 
 ```sh
 gradle :dicttool:run --args="genre ../app/src/main/assets/dict <corpus_genreのパス> ../app/src/main/assets/genre"
