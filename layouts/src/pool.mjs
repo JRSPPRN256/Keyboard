@@ -5,20 +5,21 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import { fileURLToPath } from 'node:url';
 import { Trie, simulate } from './decoder.mjs';
 import { annealSwipe } from './optimize.mjs';
+import { Risk } from './risk.mjs';
 import { Lexicon, geometry } from './swipe.mjs';
 
 export class Pool {
   /**
-   * [lexicons] is { name: [{ trace, weight }] } for the search. [tries] is { name: { trie, tokens } } for the
-   * recognition test: a trie from buildTrie, and the traces to recognise.
+   * [lexicons] is { name: [{ trace, weight }] } and [risks] { name: data from rivals() }, both for the search.
+   * [tries] is { name: { trie, tokens } } for the recognition test: a trie from buildTrie, and the traces to recognise.
    * Two threads are left for the person at the computer.
    */
-  constructor({ lexicons = {}, tries = {} }, threads = Math.max(1, availableParallelism() - 2)) {
+  constructor({ lexicons = {}, risks = {}, tries = {} }, threads = Math.max(1, availableParallelism() - 2)) {
     this.tries = tries;
     this.waiting = [];
     this.idle = [];
     this.workers = Array.from({ length: threads }, () => {
-      const w = new Worker(fileURLToPath(import.meta.url), { workerData: { lexicons, tries } });
+      const w = new Worker(fileURLToPath(import.meta.url), { workerData: { lexicons, risks, tries } });
       w.on('message', ({ result, error }) => {
         const { resolve, reject } = w.job;
         w.job = null;
@@ -61,11 +62,13 @@ export class Pool {
 if (!isMainThread && workerData?.lexicons) {
   const lexicons = Object.fromEntries(Object.entries(workerData.lexicons).map(([k, v]) => [k, new Lexicon(v)]));
   const tries = Object.fromEntries(Object.entries(workerData.tries).map(([k, v]) => [k, { trie: new Trie(v.trie), tokens: v.tokens }]));
+  const risks = Object.fromEntries(Object.entries(workerData.risks).map(([k, v]) => [k, new Risk(v)]));
   const jobs = {
     simulate({ trie, rows, aspect, ...options }) {
       return simulate(tries[trie].trie, geometry(rows, aspect), tries[trie].tokens, options);
     },
-    anneal({ lexicon, ...options }) { return annealSwipe({ lexicon: lexicons[lexicon], ...options }); },
+    risk({ risk, rows, aspect }) { return risks[risk].measure(geometry(rows, aspect)); },
+    anneal({ lexicon, risk, ...options }) { return annealSwipe({ lexicon: lexicons[lexicon], risk: risks[risk], ...options }); },
   };
   parentPort.on('message', ({ kind, ...task }) => {
     try { parentPort.postMessage({ result: jobs[kind](task) }); } catch (e) { parentPort.postMessage({ error: e.stack }); }

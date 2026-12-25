@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LETTERS, SWIPE, checkLayout } from '../src/layouts.mjs';
-import { addToFront, annealPairs, annealSwipe } from '../src/optimize.mjs';
-import { Lexicon, clarity, geometry, speed } from '../src/swipe.mjs';
+import { annealPairs, annealSwipe } from '../src/optimize.mjs';
+import { Lexicon, geometry, speed } from '../src/swipe.mjs';
 import { random } from '../src/decoder.mjs';
 
 test('annealing finds the best of all placements of six keys', () => {
@@ -29,21 +29,31 @@ test('fixed keys do not move', () => {
   assert.deepEqual([...at].sort(), [0, 1, 2, 3, 4, 5]);
 });
 
-test('a front keeps only layouts that no other beats', () => {
-  const front = [];
-  addToFront(front, { ms: 10, clarity: 1 });
-  addToFront(front, { ms: 12, clarity: 2 });
-  assert.equal(addToFront(front, { ms: 13, clarity: 1.5 }), false);
-  addToFront(front, { ms: 9, clarity: 1.5 });
-  assert.deepEqual(front.map((f) => f.ms).sort(), [12, 9]);
+const list = ['the', 'and', 'you', 'that', 'was', 'for', 'are', 'with', 'his', 'they', 'kyou', 'desu', 'masu', 'kore', 'sore', 'watasi'];
+const lexicon = new Lexicon(list.map((trace, i) => ({ trace, weight: list.length - i })));
+const time = (rows) => speed(lexicon, geometry(rows)).ms;
+
+test('the swipe search returns valid layouts that beat QWERTY on its own words, best first', () => {
+  const found = annealSwipe({ lexicon, price: 0, steps: 3000 });
+  for (const f of found) {
+    checkLayout(f.rows, LETTERS, [10, 9, 7]);
+    assert.ok(Math.abs(f.ms - time(f.rows)) < 1e-9);
+  }
+  assert.ok(found[0].ms < time(SWIPE.qwerty.rows) * 0.75, `${found[0].ms}`);
+  assert.deepEqual(found.map((f) => f.cost), found.map((f) => f.cost).sort((a, b) => a - b));
 });
 
-test('the swipe search returns valid layouts that beat QWERTY on its own words', () => {
-  const list = ['the', 'and', 'you', 'that', 'was', 'for', 'are', 'with', 'his', 'they', 'kyou', 'desu', 'masu', 'kore', 'sore', 'watasi'];
-  const lexicon = new Lexicon(list.map((trace, i) => ({ trace, weight: list.length - i })));
-  const qwerty = geometry(SWIPE.qwerty.rows);
-  const reference = { ms: speed(lexicon, qwerty).ms, clarity: clarity(lexicon, qwerty) };
-  const front = annealSwipe({ lexicon, reference, balance: 0.3, steps: 1500 });
-  for (const f of front) checkLayout(f.rows, LETTERS, [10, 9, 7]);
-  assert.ok(front.some((f) => f.ms < reference.ms * 0.8));
+test('the search weighs risk by its price', () => {
+  // A stand-in for the risk of misreading: the common letters h and t are safe only at the two ends of the top row.
+  const h = 7;
+  const t = 19;
+  const risk = { measure: (geo) => (Math.hypot(geo.x[h] - 0.5, geo.y[h] - 0.7) + Math.hypot(geo.x[t] - 9.5, geo.y[t] - 0.7)) / 20 };
+  const cheap = annealSwipe({ lexicon, risk, price: 0, steps: 3000 })[0];
+  const dear = annealSwipe({ lexicon, risk, price: 20000, steps: 3000 })[0];
+  assert.ok(risk.measure(geometry(cheap.rows)) > 0.1);
+  assert.equal(dear.rows[0][0] + dear.rows[0][9], 'ht');
+  assert.ok(Math.abs(dear.cost - dear.ms) < 1e-9 && dear.ms > cheap.ms);
+  const start = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+  const near = annealSwipe({ lexicon, risk, price: 1, start, steps: 50, hot: 0.001, cold: 0.001 })[0];
+  assert.ok(near.cost < time(start) + risk.measure(geometry(start)));
 });

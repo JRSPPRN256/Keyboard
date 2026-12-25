@@ -2,7 +2,7 @@
 
 import { LETTERS } from './layouts.mjs';
 import { random } from './decoder.mjs';
-import { clarity, geometry, speed } from './swipe.mjs';
+import { geometry, speed } from './swipe.mjs';
 
 /**
  * Physical keyboard: places [n] keys on [n] positions so that sum(flow[a,b] * cost[pos a, pos b]) plus
@@ -58,52 +58,61 @@ export function annealPairs({ n, flow, cost, single = null, start, fixed = [], s
   return { at: bestAt, cost: best };
 }
 
-/** Adds [item] to a Pareto front of { rows, ms, clarity }: less time and more clarity are better. */
-export function addToFront(front, item) {
-  if (front.some((f) => f.ms <= item.ms && f.clarity >= item.clarity)) return false;
-  for (let i = front.length - 1; i >= 0; i--) if (item.ms <= front[i].ms && item.clarity >= front[i].clarity) front.splice(i, 1);
-  front.push(item);
-  return true;
-}
-
 /**
- * Phone: looks for swipe layouts that are quick to draw and easy to tell apart. [balance] 0 looks only at time,
- * 1 only at clarity. Both are taken relative to [reference]. Returns every layout on the way that no other beats.
+ * Phone: looks for the swipe layout with the least time per unit: drawing time plus [price] ms for each unit of
+ * [risk] (see risk.mjs). Swaps of two letters, first on drawing time alone, which is quick, then on both.
+ * With [start] it stays near that layout. Returns the [keep] best layouts it met, best first.
  */
-export function annealSwipe({ lexicon, shape = [10, 9, 7], balance = 0.5, reference, start = null, seed = 1, steps = 3000, aspect, only, samples = 20 }) {
+export function annealSwipe({ lexicon, risk, price, shape = [10, 9, 7], start = null, seed = 1, steps = 6000, hot = 12, cold = 0.5, aspect, keep = 5 }) {
   const rnd = random(seed);
-  const rowsOf = (letters) => { let i = 0; return shape.map((n) => letters.slice(i, (i += n)).join('')); };
-  const measure = (letters) => {
-    const rows = rowsOf(letters);
-    const geo = geometry(rows, aspect);
-    return { rows, ms: speed(lexicon, geo).ms, clarity: clarity(lexicon, geo, { samples, only }) };
-  };
-  const value = (m) => (1 - balance) * (m.ms / reference.ms) - balance * (m.clarity / reference.clarity);
   const letters = start ? [...start.join('')] : [...LETTERS];
+  const rowsOf = () => { let i = 0; return shape.map((n) => letters.slice(i, (i += n)).join('')); };
+  const swap = () => {
+    const a = Math.floor(rnd() * 26);
+    const b = (a + 1 + Math.floor(rnd() * 25)) % 26;
+    [letters[a], letters[b]] = [letters[b], letters[a]];
+    return () => { [letters[a], letters[b]] = [letters[b], letters[a]]; };
+  };
   if (!start) {
     for (let i = letters.length - 1; i > 0; i--) {
       const j = Math.floor(rnd() * (i + 1));
       [letters[i], letters[j]] = [letters[j], letters[i]];
     }
+    let now = Infinity;
+    for (let i = 0; i < 20000; i++) {
+      const undo = swap();
+      const { ms } = speed(lexicon, geometry(rowsOf(), aspect));
+      if (ms <= now - 5 * hot * (0.2 ** (i / 20000)) * Math.log(1 - rnd())) now = ms; else undo();
+    }
   }
-  const front = [];
-  let now = measure(letters);
-  let nowValue = value(now);
-  addToFront(front, now);
-  const hot = start ? 0.01 : 0.05;
-  const cold = 0.0003;
+  const best = [];
+  let last = 0;
+  /**
+   * The layout's cost if it can be at most [limit]. Measuring risk is slow, so layouts that would need less than
+   * 0.7 of the last accepted risk are ruled out by their time: one swap in a hundred lowers it that far.
+   */
+  const measure = (limit) => {
+    const rows = rowsOf();
+    const geo = geometry(rows, aspect);
+    const { ms } = speed(lexicon, geo);
+    if (ms + price * 0.7 * last > limit) return { cost: Infinity };
+    const r = price ? risk.measure(geo) : 0;
+    const cost = ms + price * r;
+    if (best.length < keep || cost < best.at(-1).cost) {
+      best.push({ rows, ms, risk: r, cost });
+      best.sort((a, b) => a.cost - b.cost);
+      best.length = Math.min(best.length, keep);
+    }
+    return { cost, r };
+  };
+  const first = measure(Infinity);
+  let now = first.cost;
+  last = first.r;
   for (let i = 0; i < steps; i++) {
-    const a = Math.floor(rnd() * 26);
-    const b = Math.floor(rnd() * 26);
-    if (a === b) continue;
-    [letters[a], letters[b]] = [letters[b], letters[a]];
-    const next = measure(letters);
-    const d = value(next) - nowValue;
-    addToFront(front, next);
-    if (d <= 0 || rnd() < Math.exp(-d / (hot * (cold / hot) ** (i / steps)))) {
-      now = next;
-      nowValue += d;
-    } else [letters[a], letters[b]] = [letters[b], letters[a]];
+    const undo = swap();
+    const limit = now - hot * (cold / hot) ** (i / steps) * Math.log(1 - rnd());
+    const next = measure(limit);
+    if (next.cost <= limit) { now = next.cost; last = next.r; } else undo();
   }
-  return front;
+  return best;
 }
