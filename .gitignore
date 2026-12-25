@@ -1,0 +1,14 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+
+# Node / Python
+node_modules/
+__pycache__/
+.venv/
+
+# 打鍵の記録は個人のデータなので，公開リポジトリに入れない
+typing-log/
