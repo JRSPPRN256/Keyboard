@@ -189,6 +189,26 @@ class ComposerTest {
         assertEquals("京は学校に", editor.composing)
     }
 
+    @Test fun moveFocusMovesTheChosenSegment() {
+        type("kyouhagakkouni")
+        assertEquals("学校に", editor.active)
+        assertTrue(composer.moveFocus(-1))
+        assertEquals("今日は", editor.active)
+        assertFalse(composer.moveFocus(-1))
+        assertTrue(composer.moveFocus(1))
+        assertEquals("学校に", editor.active)
+    }
+
+    @Test fun snapshotRestoresComposingAfterCommit() {
+        type("kyouha")
+        val snapshot = composer.snapshot()
+        composer.commit()
+        assertEquals("今日は", editor.committed.toString())
+        composer.restore(snapshot)
+        assertEquals("今日は", editor.composing)
+        assertTrue(composer.candidates.isNotEmpty())
+    }
+
     @Test fun userWordsAndHistoryAreSaved() {
         val f = folder.newFile("user.tsv")
         UserWords(f).apply { add(UserWord.of("よみ", "語")!!); add(UserWord.of("けす", "消")!!); remove(UserWord.of("けす", "消")!!) }

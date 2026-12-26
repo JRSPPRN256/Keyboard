@@ -57,6 +57,12 @@ class SettingsActivity : Activity() {
 
         list.heading(getString(R.string.feel_title))
         list.addView(CheckBox(this).apply {
+            setText(R.string.continuous_trace)
+            isChecked = prefs.continuousTrace
+            setOnCheckedChangeListener { _, on -> prefs.continuousTrace = on }
+        })
+        list.note(getString(R.string.continuous_trace_note))
+        list.addView(CheckBox(this).apply {
             setText(R.string.haptics)
             isChecked = prefs.haptics
             setOnCheckedChangeListener { _, on -> prefs.haptics = on }

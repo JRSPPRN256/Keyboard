@@ -40,7 +40,15 @@ internal sealed interface Pick {
  */
 class Composer(private val engine: Engine, private val editor: Editor) {
     /** One piece of input. A trace is one piece, so that backspace removes it at once. */
-    private class Piece(var text: String, val kind: SpanKind, val guesses: List<SwipeGuess> = emptyList(), val shift: Boolean = false)
+    internal class Piece(var text: String, val kind: SpanKind, val guesses: List<SwipeGuess> = emptyList(), val shift: Boolean = false)
+
+    /** The composing state before a commit, so that one commit can be taken back. */
+    class Snapshot internal constructor(
+        internal val pieces: List<Piece>, internal val pins: List<Pin>,
+        internal val active: Int, internal val selected: Int,
+    ) {
+        val isEmpty: Boolean get() = pieces.isEmpty()
+    }
 
     var punctuation = PunctuationStyle.FULL_LATIN
 
@@ -190,6 +198,27 @@ class Composer(private val engine: Engine, private val editor: Editor) {
 
     fun pick(index: Int) = select(index)
 
+    fun snapshot(): Snapshot = Snapshot(
+        pieces.map { Piece(it.text, it.kind, it.guesses, it.shift) }, pins.toList(), active, selected,
+    )
+
+    fun restore(snapshot: Snapshot) {
+        pieces.clear()
+        pieces.addAll(snapshot.pieces.map { Piece(it.text, it.kind, it.guesses, it.shift) })
+        pins.clear()
+        pins.addAll(snapshot.pins)
+        if (isEmpty) {
+            clear()
+            editor.compose("", 0, 0)
+            return
+        }
+        convert()
+        active = snapshot.active.coerceIn(0, conversion.segments.lastIndex)
+        selected = snapshot.selected
+        refreshChoices()
+        show()
+    }
+
     /** Moves the choice to the segment at character [offset] of the composed text. */
     fun focus(offset: Int) {
         var at = 0
@@ -200,6 +229,26 @@ class Composer(private val engine: Engine, private val editor: Editor) {
                 return
             }
         }
+    }
+
+    /** Moves the segment being chosen left or right. Returns false at either end. */
+    fun moveFocus(delta: Int): Boolean {
+        if (delta == 0 || conversion.segments.isEmpty()) return false
+        var next = active
+        repeat(kotlin.math.abs(delta)) {
+            var candidate = next + if (delta > 0) 1 else -1
+            while (candidate in conversion.segments.indices && conversion.segments[candidate].surface.isBlank()) {
+                candidate += if (delta > 0) 1 else -1
+            }
+            if (candidate !in conversion.segments.indices) return next != active
+            next = candidate
+        }
+        if (next == active) return false
+        active = next
+        selected = -1
+        refreshChoices()
+        show()
+        return true
     }
 
     private fun activeStart() = conversion.segments.getOrNull(active)?.start ?: 0

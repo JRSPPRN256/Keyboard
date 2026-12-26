@@ -13,6 +13,8 @@
     <string name="genre_title">ジャンルの傾向</string>
     <string name="genre_note">選んだジャンルの言葉を，候補の上位に出しやすくします．</string>
     <string name="feel_title">キーボード</string>
+    <string name="continuous_trace">なぞりを一連の変換にする</string>
+    <string name="continuous_trace_note">指を離してから次をなぞっても，確定せず同じ変換に続けます．オフでは，なぞるたびに前の変換を確定します．</string>
     <string name="haptics">キーを押したときに振動する</string>
     <string name="key_height">キーの高さ</string>
     <string name="data_title">学習</string>
@@ -50,6 +52,10 @@
 
     <string name="bar_register">登録</string>
     <string name="bar_register_description">入力中の言葉をユーザー辞書に登録する</string>
+    <string name="bar_undo">↶戻す</string>
+    <string name="bar_undo_description">直前の確定やペーストを取り消す</string>
+    <string name="bar_expand">変換候補を一覧で大きく表示する</string>
+    <string name="bar_paste">ペースト</string>
     <string name="bar_settings">設定</string>
     <string name="bar_punctuation">句読点を切り替える</string>
     <string name="bar_loading">辞書を読み込んでいます</string>

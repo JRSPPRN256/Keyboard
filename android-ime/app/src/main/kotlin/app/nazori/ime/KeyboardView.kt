@@ -25,8 +25,12 @@ import kotlin.math.min
 class KeyboardView(context: Context, private val listener: Listener) : View(context) {
     interface Listener {
         fun onChar(c: Char)
+        /** A whole string, such as an emoji. */
+        fun onText(text: String)
         fun onPunctuation(mark: Char)
         fun onSpace()
+        /** The space key was held and slid sideways by [delta] steps. */
+        fun onMoveSelection(delta: Int)
         fun onEnter()
         fun onBackspace()
         /** Goes to another keyboard app: the next one, or the one picked from a list when [choose] is true. */
@@ -35,9 +39,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         fun onTrace(xs: FloatArray, ys: FloatArray, count: Int, keys: KeyGeometry, shift: Boolean)
     }
 
-    enum class Page { LETTERS, SYMBOLS, MORE }
+    enum class Page { LETTERS, SYMBOLS, MORE, EMOJI, EMOJI2, EMOJI3 }
 
-    private enum class Kind { CHAR, PUNCTUATION, LONG_VOWEL, SHIFT, BACKSPACE, PAGE, LETTERS, SWITCH, SPACE, ENTER }
+    private enum class Kind { CHAR, EMOJI, PUNCTUATION, LONG_VOWEL, SHIFT, BACKSPACE, PAGE, LETTERS, SWITCH, SPACE, ENTER }
 
     private class Key(
         val kind: Kind, val label: String, val x: Float, val y: Float, val w: Float,
@@ -61,8 +65,6 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     var haptics = true
 
-    /** Off in fields where text goes in as typed. */
-    var tracing = true
 
     var keyHeightDp = 52
         set(v) { if (field != v) { field = v; requestLayout() } }
@@ -91,6 +93,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private var pressed: Key? = null
     private var traceOn = false
     private var usedLongPress = false
+    private var spaceSteps = 0
     private var xs = FloatArray(512)
     private var ys = FloatArray(512)
     private var count = 0
@@ -132,28 +135,43 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 add(Kind.BACKSPACE, "⌫", COLUMNS - 1.5f, 2, 1.5f)
             }
             Page.SYMBOLS -> {
-                symbols(out, listOf("1234567890", "@#%&*-+=()", "!?\"':;/"))
-                add(Kind.PAGE, "＝<", 0f, 2, 1.5f, page = Page.MORE)
+                // Brackets come first: they are the symbols reached for while writing.
+                symbols(out, listOf("1234567890", "()[]{}<>/", "@#%&*-+"))
+                add(Kind.PAGE, "他記号", 0f, 2, 1.5f, page = Page.MORE)
                 add(Kind.BACKSPACE, "⌫", COLUMNS - 1.5f, 2, 1.5f)
             }
             Page.MORE -> {
-                symbols(out, listOf("「」『』（）【】〜…", "[]{}<>_\\|^", "・￥$€°~`"))
-                add(Kind.PAGE, "?12", 0f, 2, 1.5f, page = Page.SYMBOLS)
+                symbols(out, listOf("!?\"':;.,=", "『』【】〜…・￥$", "_\\|^`~€"))
+                add(Kind.PAGE, "記号", 0f, 2, 1.5f, page = Page.SYMBOLS)
+                add(Kind.BACKSPACE, "⌫", COLUMNS - 1.5f, 2, 1.5f)
+            }
+            Page.EMOJI, Page.EMOJI2, Page.EMOJI3 -> {
+                emojis(out, EMOJI_PAGES[page.ordinal - Page.EMOJI.ordinal])
+                val next = when (page) { Page.EMOJI -> Page.EMOJI2; Page.EMOJI2 -> Page.EMOJI3; else -> Page.EMOJI }
+                add(Kind.PAGE, "次へ", 0f, 2, 1.5f, page = next)
                 add(Kind.BACKSPACE, "⌫", COLUMNS - 1.5f, 2, 1.5f)
             }
         }
-        if (page == Page.LETTERS) add(Kind.PAGE, "?12", 0f, 3, 1.3f, page = Page.SYMBOLS)
-        else add(Kind.LETTERS, "abc", 0f, 3, 1.3f)
-        add(Kind.SWITCH, "", 1.3f, 3, 1.1f)
+        add(Kind.SWITCH, "", 0f, 3, 1.1f)
+        if (page == Page.LETTERS) add(Kind.PAGE, "記号", 1.1f, 3, 1.3f, page = Page.SYMBOLS)
+        else add(Kind.LETTERS, "文字", 1.1f, 3, 1.3f)
         add(Kind.PUNCTUATION, punctuation.comma.toString(), 2.4f, 3, extra = '?')
         add(Kind.LONG_VOWEL, "ー", 3.4f, 3)
-        add(Kind.SPACE, spaceLabel, 4.4f, 3, 2.8f)
-        add(Kind.PUNCTUATION, punctuation.period.toString(), 7.2f, 3, extra = '!')
+        add(Kind.SPACE, spaceLabel, 4.4f, 3, 2.0f)
+        add(Kind.PUNCTUATION, punctuation.period.toString(), 6.4f, 3, extra = '!')
+        add(Kind.PAGE, "😀", 7.4f, 3, 0.8f, page = Page.EMOJI)
         add(Kind.ENTER, enterLabel, 8.2f, 3, 1.8f)
         for (k in out) k.rect.set(k.x * keyWidth, k.y * rowHeight, (k.x + k.w) * keyWidth, (k.y + 1) * rowHeight)
         keys = out
         geometry = KeyLayout.SWIPE.geometry(keyWidth, rowHeight)
         invalidate()
+    }
+
+    private fun emojis(out: MutableList<Key>, rows: List<List<String>>) {
+        for ((r, row) in rows.withIndex()) {
+            val left = (COLUMNS - row.size) / 2f
+            for ((c, e) in row.withIndex()) out.add(Key(Kind.EMOJI, e, left + c, r.toFloat(), 1f))
+        }
     }
 
     private fun symbols(out: MutableList<Key>, rows: List<String>) {
@@ -185,7 +203,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             val accent = k.kind == Kind.ENTER || k.kind == Kind.SHIFT && shift != Shift.OFF
             text.color = context.getColor(if (accent) R.color.on_accent else R.color.text)
             text.textSize = when (k.kind) {
-                Kind.CHAR, Kind.PUNCTUATION, Kind.LONG_VOWEL -> 22f
+                Kind.CHAR, Kind.EMOJI, Kind.PUNCTUATION, Kind.LONG_VOWEL -> 22f
                 Kind.SHIFT, Kind.BACKSPACE -> 20f
                 else -> 15f
             } * density
@@ -245,7 +263,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
 
     private fun keyAt(x: Float, y: Float): Key? =
-        keys.firstOrNull { it.rect.contains(x, y) }
+        // Special keys win any overlap, so backspace can never be read as a symbol.
+        keys.sortedBy { it.kind == Kind.CHAR }.firstOrNull { it.rect.contains(x, y) }
             ?: keys.minByOrNull { k ->
                 val dx = max(0f, max(k.rect.left - x, x - k.rect.right))
                 val dy = max(0f, max(k.rect.top - y, y - k.rect.bottom))
@@ -257,6 +276,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         pointer = id
         pressed = key
         usedLongPress = false
+        spaceSteps = 0
         traceOn = false
         count = 0
         travelled = 0f
@@ -285,11 +305,24 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         if (usedLongPress) return
         point(x, y)
         trail.lineTo(x, y)
+        // A finger that has started moving is tracing or sliding, not long-pressing.
+        // Without this, a slow first trace from a key with a long-press character is cancelled.
+        if (hypot(x - xs[0], y - ys[0]) > ViewConfiguration.get(context).scaledTouchSlop) {
+            handler.removeCallbacks(longPress)
+        }
+        if (key.kind == Kind.SPACE) {
+            val steps = ((x - xs[0]) / (keyWidth * 0.45f)).toInt()
+            if (steps != spaceSteps) {
+                listener.onMoveSelection(steps - spaceSteps)
+                spaceSteps = steps
+            }
+            return
+        }
         val letter = key.kind == Kind.CHAR && page == Page.LETTERS
-        if (!traceOn && letter && tracing) {
+        if (!traceOn && letter) {
             val away = hypot(x - xs[0], y - ys[0])
             // A finger can roll within a key while tapping.
-            if (away > min(keyWidth * 0.75f, rowHeight * 0.6f) && !key.rect.contains(x, y)) {
+            if (away > min(keyWidth * 0.45f, rowHeight * 0.45f) && !key.rect.contains(x, y)) {
                 traceOn = true
                 handler.removeCallbacks(longPress)
             }
@@ -302,7 +335,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         handler.removeCallbacks(repeat)
         val key = pressed
         val traced = traceOn
-        val done = usedLongPress
+        val done = usedLongPress || spaceSteps != 0
         pointer = -1; pressed = null; traceOn = false
         if (key != null && !done) {
             val g = geometry
@@ -324,7 +357,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     private fun onLongPress() {
         val key = pressed ?: return
-        if (traceOn) return
+        if (traceOn || travelled > ViewConfiguration.get(context).scaledTouchSlop) return
         usedLongPress = true
         if (haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         if (key.kind == Kind.SWITCH) listener.onSwitchKeyboard(choose = true) else key.extra?.let(listener::onChar)
@@ -337,6 +370,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 listener.onChar(if (page == Page.LETTERS && shift != Shift.OFF) c.uppercaseChar() else c)
                 if (page == Page.LETTERS) endShift()
             }
+            Kind.EMOJI -> listener.onText(key.label)
             Kind.LONG_VOWEL -> listener.onChar('ー')
             Kind.PUNCTUATION -> listener.onPunctuation(if (key.label[0] == punctuation.comma) ',' else '.')
             Kind.SHIFT -> {
@@ -375,6 +409,23 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         const val COLUMNS = 10
         const val ROWS = 4
         const val REPEAT_MS = 55L
-        val PLAIN = setOf(Kind.CHAR, Kind.PUNCTUATION, Kind.LONG_VOWEL, Kind.SPACE)
+        val PLAIN = setOf(Kind.CHAR, Kind.EMOJI, Kind.PUNCTUATION, Kind.LONG_VOWEL, Kind.SPACE)
+        val EMOJI_PAGES = listOf(
+            listOf(
+                listOf("😀", "😁", "😂", "🤣", "😊", "😍", "😘", "😎", "😭", "😡"),
+                listOf("👍", "👎", "👏", "🙏", "💪", "🔥", "✨", "🎉", "❤️", "💯"),
+                listOf("🤔", "😴", "🥺", "😳", "🫠", "🙄", "😅"),
+            ),
+            listOf(
+                listOf("😇", "🤯", "🥳", "😱", "🤬", "😤", "😋", "😜", "🤪", "😌"),
+                listOf("🐶", "🐱", "🐰", "🐻", "🐼", "🦊", "🐸", "🐵", "🐷", "🐥"),
+                listOf("🍙", "🍜", "🍣", "🍺", "☕", "🍰", "🍓"),
+            ),
+            listOf(
+                listOf("⚽", "⚾", "🏀", "🎮", "🎵", "📷", "🚗", "✈️", "🏠", "💡"),
+                listOf("📱", "💻", "⌚", "📚", "✏️", "💰", "🎁", "🌸", "🌙", "⭐"),
+                listOf("☀️", "☁️", "☔", "❄️", "🌈", "⚡", "💤"),
+            ),
+        )
     }
 }
