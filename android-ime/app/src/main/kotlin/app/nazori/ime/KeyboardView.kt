@@ -152,14 +152,13 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 add(Kind.BACKSPACE, "⌫", COLUMNS - 1.5f, 2, 1.5f)
             }
         }
-        add(Kind.SWITCH, "", 0f, 3, 1.1f)
-        if (page == Page.LETTERS) add(Kind.PAGE, "記号", 1.1f, 3, 1.3f, page = Page.SYMBOLS)
-        else add(Kind.LETTERS, "文字", 1.1f, 3, 1.3f)
-        add(Kind.PUNCTUATION, punctuation.comma.toString(), 2.4f, 3, extra = '?')
-        add(Kind.LONG_VOWEL, "ー", 3.4f, 3)
-        add(Kind.SPACE, spaceLabel, 4.4f, 3, 2.0f)
-        add(Kind.PUNCTUATION, punctuation.period.toString(), 6.4f, 3, extra = '!')
-        add(Kind.PAGE, "😀", 7.4f, 3, 0.8f, page = Page.EMOJI)
+        // Globe tap cycles letters/symbols/emoji, so no separate page buttons;
+        // the freed width goes to a wider space key.
+        add(Kind.SWITCH, "", 0f, 3, 2.1f)
+        add(Kind.PUNCTUATION, punctuation.comma.toString(), 2.1f, 3, extra = '?')
+        add(Kind.LONG_VOWEL, "ー", 3.1f, 3)
+        add(Kind.SPACE, spaceLabel, 4.1f, 3, 3.1f)
+        add(Kind.PUNCTUATION, punctuation.period.toString(), 7.2f, 3, extra = '!')
         add(Kind.ENTER, enterLabel, 8.2f, 3, 1.8f)
         for (k in out) k.rect.set(k.x * keyWidth, k.y * rowHeight, (k.x + k.w) * keyWidth, (k.y + 1) * rowHeight)
         keys = out
@@ -420,17 +419,17 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             listOf(
                 listOf("😀", "😁", "😂", "🤣", "😊", "😍", "😘", "😎", "😭", "😡"),
                 listOf("👍", "👎", "👏", "🙏", "💪", "🔥", "✨", "🎉", "❤️", "💯"),
-                listOf("🤔", "😴", "🥺", "😳", "🫠", "🙄", "😅"),
+                listOf("🤔", "😴", "🥺", "😳", "🫠", "🙄", "😅", "😇", "🥰", "😋"),
             ),
             listOf(
                 listOf("😇", "🤯", "🥳", "😱", "🤬", "😤", "😋", "😜", "🤪", "😌"),
                 listOf("🐶", "🐱", "🐰", "🐻", "🐼", "🦊", "🐸", "🐵", "🐷", "🐥"),
-                listOf("🍙", "🍜", "🍣", "🍺", "☕", "🍰", "🍓"),
+                listOf("🍙", "🍜", "🍣", "🍺", "☕", "🍰", "🍓", "🍔", "🍕", "🍦"),
             ),
             listOf(
                 listOf("⚽", "⚾", "🏀", "🎮", "🎵", "📷", "🚗", "✈️", "🏠", "💡"),
                 listOf("📱", "💻", "⌚", "📚", "✏️", "💰", "🎁", "🌸", "🌙", "⭐"),
-                listOf("☀️", "☁️", "☔", "❄️", "🌈", "⚡", "💤"),
+                listOf("☀️", "☁️", "☔", "❄️", "🌈", "⚡", "💤", "🌊", "🍀", "🔑"),
             ),
         )
     }

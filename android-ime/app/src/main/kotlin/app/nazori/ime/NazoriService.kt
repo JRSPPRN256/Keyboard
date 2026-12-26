@@ -47,6 +47,8 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
     private var candidatePanel: ScrollView? = null
     private var candidateGrid: LinearLayout? = null
     private var expanded = false
+    private var emojiPanel: ScrollView? = null
+    private var emojiOpen = false
 
     /** Text goes in as typed: passwords and numbers. Address fields convert like ordinary text. */
     private var raw = false
@@ -172,6 +174,23 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
             addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             visibility = View.GONE
         }.also { this.candidatePanel = it }
+        val emojiGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val emojis = listOf("😀","😁","😂","🤣","😊","😍","😘","😎","😭","😡","👍","👎","👏","🙏","💪","🔥","✨","🎉","❤️","💯","🤔","😴","🥺","😳","🫠","🙄","😅","🥰","😋","😇","🤯","🥳","😱","🤬","😤","😜","🤪","😌","🐶","🐱","🐰","🐻","🐼","🦊","🐸","🐵","🐷","🐥","🍙","🍜","🍣","🍺","☕","🍰","🍓","🍔","🍕","🍦","⚽","⚾","🏀","🎮","🎵","📷","🚗","✈️","🏠","💡","📱","💻","⌚","📚","✏️","💰","🎁","🌸","🌙","⭐","☀️","☁️","☔","❄️","🌈","⚡","💤","🌊","🍀","🔑","💀","🤝","🫡","🥹","😏","🫶","👀","💦","🗿","🍆")
+        for (chunk in emojis.chunked(8)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (e in chunk) row.addView(TextView(this).apply {
+                text = e; gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 28f)
+                setPadding(0, (8 * resources.displayMetrics.density).toInt(), 0, (8 * resources.displayMetrics.density).toInt())
+                setOnClickListener { onText(e) }
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            emojiGrid.addView(row)
+        }
+        val emojiPanelView = ScrollView(this).apply {
+            setBackgroundColor(getColor(R.color.board))
+            addView(emojiGrid, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            visibility = View.GONE
+        }.also { this.emojiPanel = it }
         val top = LinearLayout(this).apply {
             addView(bar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(undo, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
@@ -183,6 +202,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
             setBackgroundColor(getColor(R.color.board))
             addView(top, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(panel, LinearLayout.LayoutParams(MATCH_PARENT, (340 * resources.displayMetrics.density).toInt()))
+            addView(emojiPanelView, LinearLayout.LayoutParams(MATCH_PARENT, (340 * resources.displayMetrics.density).toInt()))
             addView(board, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             setOnApplyWindowInsetsListener { v, insets ->
                 @Suppress("DEPRECATION")
@@ -536,7 +556,8 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         expandButton?.visibility = if (texts.isNotEmpty()) View.VISIBLE else View.GONE
         expandButton?.text = if (expanded) "⌃" else "⌄"
         candidatePanel?.visibility = if (expanded) View.VISIBLE else View.GONE
-        board?.visibility = if (expanded) View.GONE else View.VISIBLE
+        emojiPanel?.visibility = if (emojiOpen) View.VISIBLE else View.GONE
+        board?.visibility = if (expanded || emojiOpen) View.GONE else View.VISIBLE
         if (expanded) buildCandidateGrid(texts, selected)
         when {
             rawCandidates.isNotEmpty() -> bar.showCandidates(rawCandidates, 0)
@@ -545,6 +566,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
             Engines.state == Engines.State.Failed -> bar.showMessage(getString(R.string.bar_failed))
             else -> bar.showShortcuts(listOf(
                 CandidateBar.Shortcut(getString(R.string.words_title), getString(R.string.words_open)) { open(Intent(this, WordsActivity::class.java)) },
+                CandidateBar.Shortcut("😀", "絵文字") { emojiOpen = !emojiOpen; refreshBar() },
                 CandidateBar.Shortcut(getString(R.string.bar_paste), getString(R.string.bar_paste)) { paste() },
                 CandidateBar.Shortcut(getString(R.string.bar_settings), getString(R.string.bar_settings)) { open(Intent(this, SettingsActivity::class.java)) },
             ))
