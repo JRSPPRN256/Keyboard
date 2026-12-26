@@ -180,11 +180,12 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (e in chunk) row.addView(TextView(this).apply {
                 text = e; gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 28f)
-                setPadding(0, (8 * resources.displayMetrics.density).toInt(), 0, (8 * resources.displayMetrics.density).toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 30f)
+                includeFontPadding = false
+                minHeight = (56 * resources.displayMetrics.density).toInt()
                 setOnClickListener { onText(e) }
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            emojiGrid.addView(row)
+            emojiGrid.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         val emojiPanelView = ScrollView(this).apply {
             setBackgroundColor(getColor(R.color.board))
@@ -494,6 +495,14 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         transaction { act { it.commit() }; commitRawCandidate() }
         // Without another keyboard to go to, the list shows what there is.
         if (choose || !switchToNext()) getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+    }
+    override fun onCycleMode() {
+        when {
+            emojiOpen -> { emojiOpen = false; board?.reset(KeyboardView.Page.LETTERS) }
+            board?.page == KeyboardView.Page.LETTERS -> board?.page = KeyboardView.Page.SYMBOLS
+            else -> emojiOpen = true
+        }
+        refreshBar()
     }
 
     private fun switchToNext(): Boolean {

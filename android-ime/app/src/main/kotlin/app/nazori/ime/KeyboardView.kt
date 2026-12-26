@@ -35,6 +35,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         fun onBackspace()
         /** Goes to another keyboard app: the next one, or the one picked from a list when [choose] is true. */
         fun onSwitchKeyboard(choose: Boolean)
+        fun onCycleMode()
         /** Points in the same unit as [keys]. The arrays belong to the listener. */
         fun onTrace(xs: FloatArray, ys: FloatArray, count: Int, keys: KeyGeometry, shift: Boolean)
     }
@@ -152,12 +153,12 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 add(Kind.BACKSPACE, "⌫", COLUMNS - 1.5f, 2, 1.5f)
             }
         }
-        // Globe tap cycles letters/symbols/emoji, so no separate page buttons;
-        // the freed width goes to a wider space key.
-        add(Kind.SWITCH, "", 0f, 3, 2.1f)
-        add(Kind.PUNCTUATION, punctuation.comma.toString(), 2.1f, 3, extra = '?')
-        add(Kind.LONG_VOWEL, "ー", 3.1f, 3)
-        add(Kind.SPACE, spaceLabel, 4.1f, 3, 3.1f)
+        // Gboard-style bottom row: ?123, comma, globe, space, period, enter.
+        if (page == Page.LETTERS) add(Kind.PAGE, "?123", 0f, 3, 1.5f, page = Page.SYMBOLS)
+        else add(Kind.LETTERS, "ABC", 0f, 3, 1.5f)
+        add(Kind.PUNCTUATION, punctuation.comma.toString(), 1.5f, 3, extra = 'ー')
+        add(Kind.SWITCH, "", 2.5f, 3, 1.1f)
+        add(Kind.SPACE, spaceLabel, 3.6f, 3, 3.6f)
         add(Kind.PUNCTUATION, punctuation.period.toString(), 7.2f, 3, extra = '!')
         add(Kind.ENTER, enterLabel, 8.2f, 3, 1.8f)
         for (k in out) k.rect.set(k.x * keyWidth, k.y * rowHeight, (k.x + k.w) * keyWidth, (k.y + 1) * rowHeight)
@@ -386,11 +387,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             Kind.LETTERS -> page = Page.LETTERS
             // Gboard-style: tap cycles input mode (letters/symbols/emoji),
             // long-press opens the IME chooser.
-            Kind.SWITCH -> page = when (page) {
-                Page.LETTERS -> Page.SYMBOLS
-                Page.SYMBOLS, Page.MORE -> Page.EMOJI
-                else -> Page.LETTERS
-            }
+            Kind.SWITCH -> listener.onCycleMode()
             Kind.SPACE -> listener.onSpace()
             Kind.ENTER -> listener.onEnter()
             Kind.BACKSPACE -> Unit // Done when it was pressed.
