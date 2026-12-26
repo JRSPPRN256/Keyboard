@@ -136,14 +136,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 add(Kind.BACKSPACE, "⌫", COLUMNS - 1.5f, 2, 1.5f)
             }
             Page.SYMBOLS -> {
-                // Brackets come first: they are the symbols reached for while writing.
-                symbols(out, listOf("1234567890", "()[]{}<>/", "@#%&*-+"))
-                add(Kind.PAGE, "他記号", 0f, 2, 1.5f, page = Page.MORE)
+                // Gboard symbol layout.
+                symbols(out, listOf("1234567890", "@#¥%&-+()/", "*\"':;!?"))
+                add(Kind.PAGE, "=\\<", 0f, 2, 1.5f, page = Page.MORE)
                 add(Kind.BACKSPACE, "⌫", COLUMNS - 1.5f, 2, 1.5f)
             }
             Page.MORE -> {
-                symbols(out, listOf("!?\"':;.,=", "『』【】〜…・￥$", "_\\|^`~€"))
-                add(Kind.PAGE, "記号", 0f, 2, 1.5f, page = Page.SYMBOLS)
+                symbols(out, listOf("~`|•√π÷×§Δ", "£€$¢^°={}\\", "_©®™✓[]"))
+                add(Kind.PAGE, "?123", 0f, 2, 1.5f, page = Page.SYMBOLS)
                 add(Kind.BACKSPACE, "⌫", COLUMNS - 1.5f, 2, 1.5f)
             }
             Page.EMOJI, Page.EMOJI2, Page.EMOJI3 -> {
