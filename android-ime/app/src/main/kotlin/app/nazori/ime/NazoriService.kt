@@ -48,6 +48,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
     private var candidateGrid: LinearLayout? = null
     private var expanded = false
     private var emojiPanel: ScrollView? = null
+    private var emojiBottomBar: View? = null
     private var emojiOpen = false
 
     /** Text goes in as typed: passwords and numbers. Address fields convert like ordinary text. */
@@ -192,6 +193,29 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
             addView(emojiGrid, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             visibility = View.GONE
         }.also { this.emojiPanel = it }
+        // Bottom bar under the emoji panel, Gboard-style: globe at the left,
+        // then shortcut buttons like the top bar.
+        fun bottomButton(label: String, desc: String, action: () -> Unit) = TextView(this).apply {
+            text = label; contentDescription = desc; gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16f)
+            setTextColor(getColor(R.color.text))
+            minHeight = (48 * resources.displayMetrics.density).toInt()
+            setOnClickListener { action() }
+        }
+        val globe = bottomButton("🌐", "文字モードへ") {
+            emojiOpen = false; board?.reset(KeyboardView.Page.LETTERS); refreshBar()
+        }.apply { setOnLongClickListener { onSwitchKeyboard(true); true } }
+        val emojiBottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(getColor(R.color.board))
+            visibility = View.GONE
+            addView(globe, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.2f))
+            addView(bottomButton(getString(R.string.words_title), getString(R.string.words_open)) { open(Intent(this@NazoriService, WordsActivity::class.java)) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.2f))
+            addView(bottomButton("😀", "絵文字") { }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(bottomButton(getString(R.string.bar_paste), getString(R.string.bar_paste)) { paste() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.4f))
+            addView(bottomButton(getString(R.string.bar_settings), getString(R.string.bar_settings)) { open(Intent(this@NazoriService, SettingsActivity::class.java)) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.2f))
+            addView(bottomButton("⌫", "削除") { onBackspace() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }.also { this.emojiBottomBar = it }
         val top = LinearLayout(this).apply {
             addView(bar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(undo, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
@@ -203,7 +227,8 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
             setBackgroundColor(getColor(R.color.board))
             addView(top, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(panel, LinearLayout.LayoutParams(MATCH_PARENT, (340 * resources.displayMetrics.density).toInt()))
-            addView(emojiPanelView, LinearLayout.LayoutParams(MATCH_PARENT, (180 * resources.displayMetrics.density).toInt()))
+            addView(emojiPanelView, LinearLayout.LayoutParams(MATCH_PARENT, (340 * resources.displayMetrics.density).toInt()))
+            addView(emojiBottom, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(board, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             setOnApplyWindowInsetsListener { v, insets ->
                 @Suppress("DEPRECATION")
@@ -566,7 +591,8 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         expandButton?.text = if (expanded) "⌃" else "⌄"
         candidatePanel?.visibility = if (expanded) View.VISIBLE else View.GONE
         emojiPanel?.visibility = if (emojiOpen) View.VISIBLE else View.GONE
-        board?.visibility = if (expanded) View.GONE else View.VISIBLE
+        emojiBottomBar?.visibility = if (emojiOpen) View.VISIBLE else View.GONE
+        board?.visibility = if (expanded || emojiOpen) View.GONE else View.VISIBLE
         if (expanded) buildCandidateGrid(texts, selected)
         when {
             rawCandidates.isNotEmpty() -> bar.showCandidates(rawCandidates, 0)
