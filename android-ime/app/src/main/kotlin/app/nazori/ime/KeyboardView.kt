@@ -385,7 +385,13 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             }
             Kind.PAGE -> page = key.page!!
             Kind.LETTERS -> page = Page.LETTERS
-            Kind.SWITCH -> listener.onSwitchKeyboard(choose = false)
+            // Gboard-style: tap cycles input mode (letters/symbols/emoji),
+            // long-press opens the IME chooser.
+            Kind.SWITCH -> page = when (page) {
+                Page.LETTERS -> Page.SYMBOLS
+                Page.SYMBOLS, Page.MORE -> Page.EMOJI
+                else -> Page.LETTERS
+            }
             Kind.SPACE -> listener.onSpace()
             Kind.ENTER -> listener.onEnter()
             Kind.BACKSPACE -> Unit // Done when it was pressed.
