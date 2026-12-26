@@ -175,7 +175,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
             visibility = View.GONE
         }.also { this.candidatePanel = it }
         val emojiGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val emojis = listOf("😀","😁","😂","🤣","😊","😍","😘","😎","😭","😡","👍","👎","👏","🙏","💪","🔥","✨","🎉","❤️","💯","🤔","😴","🥺","😳","🫠","🙄","😅","🥰","😋","😇","🤯","🥳","😱","🤬","😤","😜","🤪","😌","🐶","🐱","🐰","🐻","🐼","🦊","🐸","🐵","🐷","🐥","🍙","🍜","🍣","🍺","☕","🍰","🍓","🍔","🍕","🍦","⚽","⚾","🏀","🎮","🎵","📷","🚗","✈️","🏠","💡","📱","💻","⌚","📚","✏️","💰","🎁","🌸","🌙","⭐","☀️","☁️","☔","❄️","🌈","⚡","💤","🌊","🍀","🔑","💀","🤝","🫡","🥹","😏","🫶","👀","💦","🗿","🍆")
+                val emojis = listOf("😀","😂","😃","😅","😉","😎","😘","😗","😚","🤗","🤨","😑","🙄","😣","😮","😪","🥱","😌","😜","🤤","😔","🙃","😲","🙁","😟","😢","😦","😨","🤯","😱","🥶","🤪","😡","🤬","🤕","🤮","😇","🥺","🤠","🤫","🧐","😈","👹","💀","🤖","😺","😹","😼","😿","👋","🖐️","🖖","🤌","🤞","🤘","👈","👆","👇","👎","👊","🤜","🙌","🤲","✍️","🤳","🦵","👂","🧠","👀","👅","💋","❤️","💚","💜","🤍","💔","💕","💗","💘","💟","✝️","🕉️","🔯","☯️","🛐","♈","♊","♍","♏","♑","♓","⚛️","☣️","📳","🈚","🈺","🆚","🉐","㊗️","🈵","🈲","🆎","🅾️","❌","🛑","📛","💢","🚷","🚳","🔞","🚭","❓","‼️","🔅","〽️","🚸","🔰","✅","💹","✳️","💠","🌀","🏧","♿","🈳","🛃","🛅","🚺","⚧️","🚮","🈁","ℹ️","🔡","🔠","🆗","🆕","0️⃣","2️⃣","4️⃣","6️⃣","9️⃣","🐶","🐭","🐰","🐼","🐯","🐮","🐸","🙈","🐒","🐧","🐤","🦅","🦇","🐴","🐝","🦋","🐞","🦟","🦂","🐍","🦖","🐙","🦐","🐡","🐟","🐳","🦈","🐆","🦍","🐘","🦏","🐫","🐃","🐄","🐖","🐑","🐐","🐩","🐈","🦃","🦜","🦩","🦝","🦡","🦥","🐀","🦔","🌲","🌴","🌿","🍀","🍃","🍁","🌾","🌷","🥀","🌼","🌞","🌛","🌚","🌖","🌑","🌓","🌙","🌍","🪐","🌟","⚡","💥","🌪️","☀️","🌥️","🌦️","⛈️","🌨️","⛄","💨","💦","☂️","🌫️","🍐","🍋","🍉","🍓","🍈","🥭","🥥","🍅","🥑","🥬","🫑","🥕","🧄","🥔","🥐","🥖","🧀","🍳","🥞","🥩","🍖","🍔","🍕","🥪","🌮","🫔","🥘","🥫","🍜","🍣","🥟","🍤","🍚","🍥","🍢","🍧","🍦","🧁","🎂","🍬","🍿","🍪","🥜","🍼","☕","🧃","🧋","🍺","🍷","🍸","🧉","🧊","🍴","🥡","🧂","🏀","⚾","🎾","🥏","🪀","🏸","🏑","🏏","⛳","🏹","🤿","🥋","🛼","⛸️","🎿","🏂","🏋️","⛹️","🤾","🏇","🏄","🚣","🚴","🥇","🥉","🎖️","🎗️","🎭","🎬","🎧","🎹","🪘","🪗","🪕","🎲","🎯","🎰","🚗","🚙","🚎","🚓","🚐","🚚","🚜","🦼","🚲","🛺","🚔","🚘","🚡","🚟","🚞","🚄","🚈","🚆","🚊","🛫","💺","🛰️","🛸","⌛","⌚","⏱️","🕰️","🕧","🕑","🕒","🕓","🕔","🕕","🕢","🕣","🕤","🕥","🕦","🏘️","🏗️","🏢","🏣","🏥","🏪","🏩","🏛️","🕌","🕋","⛺","🌃","🌄","🌆","🎠","🎡","💈","🖼️","🪡","👓","🥽","🦺","👕","🧣","🧦","👘","🩱","🩳","👚","👝","🎒","👞","🥾","👡","👢","👒","🎓","⛑️","💍","🔇","🔉","📢","📯","🎵","💱","💴","💶","🪙","⚖️","🧰","🔨","🛠️","🪚","🪤","⛓️","🔫","🧨","🗡️","🛡️","⚰️","⚱️","🔮","🔭","🕳️","🩺","💉","🦠","🌡️","🪠","🧻","🚰","🛁","🪥","🧽","🛒","📲","📞","🔋","🔌","🖥️","⌨️","💽","💿","🧮","🎞️","📺","📹","🔍","🕯️","🔦","🪔","📖","📘","📚","📒","📜","🗞️","🔖","💸","✉️","📨","📥","📫","📬","📮","✒️","🖊️","🖍️","💼","📂","📆","🗓️","📈","📊","📌","🖇️","📐","🗃️","🗑️","🔓","🔑","💬","🗨️","💭","🫲","🫰","🫶","🦿","🫀")
         for (chunk in emojis.chunked(8)) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (e in chunk) row.addView(TextView(this).apply {
@@ -203,7 +203,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
             setBackgroundColor(getColor(R.color.board))
             addView(top, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(panel, LinearLayout.LayoutParams(MATCH_PARENT, (340 * resources.displayMetrics.density).toInt()))
-            addView(emojiPanelView, LinearLayout.LayoutParams(MATCH_PARENT, (340 * resources.displayMetrics.density).toInt()))
+            addView(emojiPanelView, LinearLayout.LayoutParams(MATCH_PARENT, (180 * resources.displayMetrics.density).toInt()))
             addView(board, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             setOnApplyWindowInsetsListener { v, insets ->
                 @Suppress("DEPRECATION")
@@ -566,7 +566,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         expandButton?.text = if (expanded) "⌃" else "⌄"
         candidatePanel?.visibility = if (expanded) View.VISIBLE else View.GONE
         emojiPanel?.visibility = if (emojiOpen) View.VISIBLE else View.GONE
-        board?.visibility = if (expanded || emojiOpen) View.GONE else View.VISIBLE
+        board?.visibility = if (expanded) View.GONE else View.VISIBLE
         if (expanded) buildCandidateGrid(texts, selected)
         when {
             rawCandidates.isNotEmpty() -> bar.showCandidates(rawCandidates, 0)
