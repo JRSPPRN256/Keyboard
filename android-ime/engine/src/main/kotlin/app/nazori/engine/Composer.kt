@@ -24,7 +24,10 @@ interface Editor {
 }
 
 /** One entry of the candidate bar. */
-class Choice internal constructor(val text: String, internal val pick: Pick)
+class Choice internal constructor(val text: String, internal val pick: Pick) {
+    /** A fill-in prediction while typing: the current word plus what may follow it. */
+    val isFill: Boolean get() = pick is Pick.Fill
+}
 
 internal sealed interface Pick {
     /** Another way to write the active segment. */
@@ -35,6 +38,9 @@ internal sealed interface Pick {
 
     /** A word predicted after a commit. Picking it writes it and predicts again. */
     class Predict(val prediction: Engine.Prediction) : Pick
+
+    /** While typing: commit the current word ([candidate]) together with [prediction], then predict again. */
+    class Fill(val candidate: Candidate, val prediction: Engine.Prediction) : Pick
 }
 
 /**
@@ -143,8 +149,11 @@ class Composer(private val engine: Engine, private val editor: Editor) {
         if (selected < 0 && endsInEnglish()) {
             pieces.add(Piece(" ", SpanKind.LITERAL))
             update()
-        } else if (choices.size > 1) {
-            select((selected + 1) % choices.size)
+        } else if (choices.count { !it.isFill } > 1) {
+            // Space cycles the conversion candidates only, never the fill-in predictions.
+            var next = selected
+            do { next = (next + 1) % choices.size } while (choices[next].isFill)
+            select(next)
         } else {
             commit()
         }
@@ -298,6 +307,19 @@ class Composer(private val engine: Engine, private val editor: Editor) {
                 editor.commit(prediction.surface)
                 if (prediction.lang != Lang.OTHER) showPredictions(prediction.rid, prediction.lang)
             }
+            is Pick.Fill -> {
+                if (isEmpty) return
+                val segment = conversion.segments.getOrNull(active) ?: return
+                val prefix = conversion.segments.take(active).joinToString("") { it.surface }
+                val joiner = if (p.candidate.lang == Lang.EN) " " else ""
+                val text = prefix + p.candidate.surface + joiner + p.prediction.surface
+                if (learns) engine.record(
+                    Token(segment.start, segment.end, p.candidate.surface, p.candidate.reading, p.candidate.lang, 0, 0),
+                )
+                clear()
+                editor.commit(text)
+                if (!readingOnly) showPredictions(p.prediction.rid, p.prediction.lang)
+            }
             is Pick.Retrace -> {
                 val last = pieces.removeAt(pieces.lastIndex)
                 if (last.guesses.isEmpty()) { pieces.add(last); return }
@@ -377,8 +399,27 @@ class Composer(private val engine: Engine, private val editor: Editor) {
                 .take(MAX_RETRACES).map { Choice(preview(it), Pick.Retrace(it)) }
         } else emptyList()
         // Right after a trace, a wrong word is more likely than a wrong spelling of the right word.
+        // Fill-in predictions (current word + what may follow) sit after the leading candidates,
+        // marked with ▸ so they are not mistaken for conversions of what was typed.
         val seen = HashSet<String>()
-        choices = (writes.take(LEADING_WRITES) + retraces + writes.drop(LEADING_WRITES)).filter { seen.add(it.text) }
+        choices = (writes.take(LEADING_WRITES) + fills(segment, ways) + retraces + writes.drop(LEADING_WRITES))
+            .filter { seen.add(it.text) }
+    }
+
+    /**
+     * Predictions that fill in what follows the word being typed, based on its best candidate.
+     * Only for the last segment, which is where typing continues.
+     */
+    private fun fills(segment: Segment, ways: List<Candidate>): List<Choice> {
+        if (readingOnly || active != conversion.segments.lastIndex) return emptyList()
+        val base = ways.firstOrNull() ?: return emptyList()
+        if (base.surface.isBlank() || base.lang == Lang.OTHER) return emptyList()
+        val rid = if (base.rid > 0) base.rid
+            else segment.tokens.lastOrNull { it.lang != Lang.OTHER }?.rid ?: return emptyList()
+        val joiner = if (base.lang == Lang.EN) " " else ""
+        return engine.predict(rid, base.lang, MAX_FILLS)
+            .filter { it.surface.isNotBlank() }
+            .map { Choice("▸" + base.surface + joiner + it.surface, Pick.Fill(base, it)) }
     }
 
     /** How a guess would look when converted on its own. */
@@ -398,5 +439,6 @@ class Composer(private val engine: Engine, private val editor: Editor) {
         private const val KEEP_INPUT = 30
         private const val MAX_RETRACES = 6
         private const val LEADING_WRITES = 2
+        private const val MAX_FILLS = 6
     }
 }

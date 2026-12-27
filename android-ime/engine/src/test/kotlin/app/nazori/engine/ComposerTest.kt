@@ -245,6 +245,40 @@ class ComposerTest {
         assertTrue(composer.candidates.none { it.text == "。" })
     }
 
+    @Test fun fillPredictionsWhileTyping() {
+        type("gakkou")
+        val texts = composer.candidates.map { it.text }
+        // Current candidates come first, fill-in predictions after them, marked with ▸.
+        assertEquals("学校", texts.first())
+        val fill = composer.candidates.indexOfFirst { it.text == "▸学校に" }
+        assertTrue(texts.toString(), fill >= 2)
+        assertTrue(composer.candidates[fill].isFill)
+        // Picking a fill commits the current word and the prediction together,
+        // and post-commit predictions follow.
+        composer.pick(fill)
+        assertEquals("学校に", editor.committed.toString())
+        assertTrue(composer.isEmpty)
+        assertTrue(composer.candidates.isNotEmpty())
+    }
+
+    @Test fun fillPredictionsUpdateAndClearWithInput() {
+        type("kyou")
+        assertTrue(composer.candidates.any { it.isFill && it.text.startsWith("▸今日") })
+        type("ha")
+        assertTrue(composer.candidates.none { it.text.startsWith("▸今日は") && it.text.length == 4 })
+        repeat(6) { composer.backspace() }
+        assertTrue(composer.isEmpty)
+        assertTrue(composer.candidates.isEmpty())
+    }
+
+    @Test fun spaceNeverPicksFillPrediction() {
+        type("gakkou")
+        repeat(10) { composer.space() }
+        // Space only cycles conversion candidates; nothing is committed by a fill.
+        assertEquals("", editor.committed.toString())
+        assertFalse(composer.isEmpty)
+    }
+
     @Test fun rejectsBadUserWords() {
         assertEquals(null, UserWord.of("", "x"))
         assertEquals(null, UserWord.of("漢字", "x"))

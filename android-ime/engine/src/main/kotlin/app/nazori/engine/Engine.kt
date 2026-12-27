@@ -198,7 +198,12 @@ class Engine(data: EngineData, private val history: History = History(null)) {
      * What is likely to come after a word whose part of speech is [rid]: the particles and
      * endings that attach to it, cheapest connection first. After English, common next words.
      */
-    fun predict(rid: Int, lang: Lang, max: Int = 12): List<Prediction> {
+    private val predictCache = ConcurrentHashMap<Triple<Int, Lang, Int>, List<Prediction>>()
+
+    fun predict(rid: Int, lang: Lang, max: Int = 12): List<Prediction> =
+        predictCache.getOrPut(Triple(rid, lang, max)) { predictUncached(rid, lang, max) }
+
+    private fun predictUncached(rid: Int, lang: Lang, max: Int): List<Prediction> {
         if (lang == Lang.EN) {
             return listOf("the", "to", "and", "is", "a", "in", "of", "for", "with", "on", "I", "you")
                 .filter { isEnglish(it.lowercase()) }
