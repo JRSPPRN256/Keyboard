@@ -8,6 +8,8 @@ import app.nazori.engine.Engine
 import app.nazori.engine.EngineData
 import app.nazori.engine.Genre
 import app.nazori.engine.History
+import app.nazori.engine.Lang
+import app.nazori.engine.Pairs
 import app.nazori.engine.UserWords
 import java.io.File
 import java.io.FileInputStream
@@ -53,6 +55,8 @@ object Engines {
                 val list = genreList(app).map { it to readGenre(app, it.id) }
                 val prefs = Prefs(app)
                 engine.configure(words.all(), list.filter { prefs.genre(it.first.id) }.map { it.second })
+                // The first list of predictions looks at the whole dictionary, which is too slow for the main thread.
+                engine.predict(engine.noun, Lang.JA)
                 Triple(engine, words, list)
             } catch (e: Exception) {
                 Log.e("Nazori", "cannot load the dictionaries", e)
@@ -94,6 +98,7 @@ object Engines {
     private fun data(context: Context) = EngineData(
         grammar = map(context, "grammar"), japanese = map(context, "ja"), english = map(context, "en"),
         traceJapanese = map(context, "trace-ja"), traceFunctional = map(context, "trace-fn"), traceEnglish = map(context, "trace-en"),
+        pairs = context.assets.open("pairs.tsv").bufferedReader().useLines { Pairs.parse(it) },
     )
 
     private fun map(context: Context, name: String): ByteBuffer =

@@ -56,8 +56,8 @@
     <string name="bar_undo_description">直前の確定やペーストを取り消す</string>
     <string name="bar_expand">変換候補を一覧で大きく表示する</string>
     <string name="bar_paste">ペースト</string>
+    <string name="bar_paste_empty">コピーした文字がありません</string>
     <string name="bar_settings">設定</string>
-    <string name="bar_punctuation">句読点を切り替える</string>
     <string name="bar_loading">辞書を読み込んでいます</string>
     <string name="bar_failed">辞書を読み込めませんでした．英字だけ入力できます</string>
 

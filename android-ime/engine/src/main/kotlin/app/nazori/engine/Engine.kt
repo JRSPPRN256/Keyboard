@@ -12,10 +12,19 @@ class EngineData(
     /** Letters last to first. */
     val traceFunctional: ByteBuffer,
     val traceEnglish: ByteBuffer,
+    /** Words that belong together, to choose between words that sound the same. */
+    val pairs: Pairs = Pairs(),
+)
+
+/** What a trace goes on from: the language and the part of speech of the last word, and the end of the text being typed. */
+class TraceContext(
+    val lang: Lang = Lang.OTHER, val rid: Int = 0, internal val input: ConverterInput? = null,
+    /** The guesses of the trace just before, best first, and the text without it. */
+    internal val last: List<SwipeGuess>? = null, internal val beforeLast: ConverterInput? = null,
 )
 
 /** Conversion and trace decoding with the user's words, history and genres mixed in. */
-class Engine(data: EngineData, private val history: History = History(null)) {
+class Engine(private val data: EngineData, private val history: History = History(null)) {
     private val grammar = Grammar(data.grammar)
     private val system = JaDictionary(data.japanese)
     private val english = EnDictionary(data.english)
@@ -36,6 +45,7 @@ class Engine(data: EngineData, private val history: History = History(null)) {
     private var japaneseBonus = arrayOf(IntIntMap(), IntIntMap())
     private var englishBonus = HashMap<String, Int>()
     private var traceBonus = HashMap<String, Int>()
+    private var learnedPairs = Pairs()
 
     private lateinit var converter: Converter
     private lateinit var decoder: SwipeDecoder
@@ -87,13 +97,14 @@ class Engine(data: EngineData, private val history: History = History(null)) {
         }
         extra = if (extraJa.isEmpty()) null else JaDictionary(JaDictionary.build(extraJa))
         for ((k, n) in history.entries()) learn(k.first, k.second, n)
+        learnedPairs = Pairs().apply { for ((first, second) in history.pairs()) add(first, second) }
 
         val ja = listOfNotNull(system, extra)
         val en = listOf(english) + if (extraEn.isEmpty()) emptyList() else listOf(EnDictionary(LetterTrie.build(extraEn)))
         converter = Converter(grammar, ja, en, object : Converter.Bonus {
             override fun japanese(dictionary: Int, entry: Int) = japaneseBonus[dictionary][entry]
             override fun english(key: String) = englishBonus[key] ?: 0
-        })
+        }, listOf(learnedPairs, data.pairs))
         decoder = SwipeDecoder(
             grammar,
             listOf(traceJapanese) + if (traceJa.isEmpty()) emptyList() else listOf(LetterTrie(LetterTrie.build(traceJa))),
@@ -142,11 +153,20 @@ class Engine(data: EngineData, private val history: History = History(null)) {
         traceBonus.merge(reading, bonus, ::maxOf)
     }
 
-    /** Remembers a choice, and uses it from now on. */
-    fun record(token: Token) {
-        if (token.lang == Lang.OTHER || token.reading.isEmpty()) return
-        history.record(token.reading, token.surface)
-        learn(token.reading, token.surface, history.entries()[token.reading to token.surface] ?: 1)
+    /** Remembers the words of a choice, and prefers them from now on. */
+    fun record(choice: Candidate) {
+        val words = choice.parts.filter { !it.functional && it.lang != Lang.OTHER }
+        for (w in words.ifEmpty { listOf(Part(choice.surface, choice.reading, choice.lang, false)) }) {
+            if (w.lang == Lang.OTHER || w.reading.isEmpty()) continue
+            history.record(w.reading, w.surface)
+            learn(w.reading, w.surface, history.entries()[w.reading to w.surface] ?: 1)
+        }
+    }
+
+    /** Remembers that [second] was chosen after [first], or the other way round. */
+    fun recordPair(first: String, second: String) {
+        history.recordPair(first, second)
+        learnedPairs.add(first, second)
     }
 
     /** Puts [word] first for its reading, as if it had been picked. Used for a word that was registered by hand. */
@@ -159,6 +179,9 @@ class Engine(data: EngineData, private val history: History = History(null)) {
 
     fun clearHistory() { history.clear(); rebuild() }
 
+    /** Part of speech of a noun. */
+    val noun: Int get() = grammar.noun
+
     /** Whether [word], in lower case, is in the general English dictionary. */
     fun isEnglish(word: String): Boolean = word.all { it in 'a'..'z' } && english.find(word) >= 0
 
@@ -167,11 +190,53 @@ class Engine(data: EngineData, private val history: History = History(null)) {
     fun candidates(input: ConverterInput, conversion: Conversion, segment: Int): List<Candidate> =
         converter.candidates(input, conversion, segment)
 
-    fun decode(xs: FloatArray, ys: FloatArray, count: Int, keys: KeyGeometry, context: Lang): List<SwipeGuess> =
-        decoder.decode(xs, ys, count, keys, context) { _, text -> (traceBonus[text] ?: 0) / 500f * 0.8f }
+    /**
+     * What a trace means, best first. [before] is the text it goes on from.
+     * Runs on a worker thread: nothing may be learned or configured until it is done.
+     */
+    fun decode(xs: FloatArray, ys: FloatArray, count: Int, keys: KeyGeometry, before: TraceContext = TraceContext()): List<SwipeGuess> {
+        val guesses = decoder.decode(xs, ys, count, keys, before.lang, before.rid, MAX_GUESSES) { _, text -> (traceBonus[text] ?: 0) / 500f * 0.8f }
+        return inContext(guesses, before).take(SHOWN_GUESSES)
+    }
+
+    /**
+     * Orders Japanese guesses by how well the whole text converts with each of them. The decoder knows one part of speech
+     * before the trace, and one form of each reading. The converter knows every word that the reading can be.
+     */
+    private fun inContext(guesses: List<SwipeGuess>, before: TraceContext): List<SwipeGuess> {
+        if (guesses.none { it.lang == Lang.JA }) return guesses
+        val input = before.input ?: ConverterInput(emptyList(), emptyList(), before.lang, before.rid)
+        val base = if (input.text.isEmpty()) 0 else converter.convert(input).cost
+        fun together(input: ConverterInput, g: SwipeGuess) = IN_CONTEXT * decoder.language(converter.convert(input + Span(g.text, SpanKind.JA)).cost - base)
+        val ordered = guesses.map { g ->
+            if (g.lang != Lang.JA) g else {
+                val alone = g.score - IN_CONTEXT * g.language
+                SwipeGuess(g.lang, g.text, alone + together(input, g), g.shape, g.language).also { it.alone = alone }
+            }
+        }.sortedBy { it.score }
+        val last = before.last ?: return ordered
+        val current = last.first()
+        val start = before.beforeLast ?: return ordered
+        if (current.lang != Lang.JA || ordered[0].lang != Lang.JA) return ordered
+        var best = ordered[0]
+        var least = best.score - REVISE
+        for (p in last.drop(1).filter { it.lang == Lang.JA }.take(REVISED)) {
+            val changed = start + Span(p.text, SpanKind.JA)
+            for (g in ordered.filter { it.lang == Lang.JA }.take(REVISED)) {
+                val score = p.alone - current.alone + g.alone + together(changed, g)
+                if (score < least) {
+                    least = score
+                    best = SwipeGuess(g.lang, g.text, score, g.shape, g.language).also { it.alone = g.alone; it.before = p }
+                }
+            }
+        }
+        return if (best.before == null) ordered else listOf(best) + ordered.filter { it.text != best.text }
+    }
 
     /** A word that may follow what was just committed. [rid] is its part of speech, for the next round. */
-    class Prediction(val surface: String, val reading: String, val rid: Int, val lang: Lang, internal val lid: Int = -1, internal val cost: Int = 0)
+    class Prediction(val surface: String, val reading: String, val rid: Int, val lang: Lang, internal val lid: Int = -1, internal val cost: Int = 0) {
+        internal val part: Part get() = Part(surface, reading, lang, functional = lang == Lang.JA)
+    }
 
     /** Particles, auxiliary verbs and suffixes of the general dictionary, cheapest per surface. */
     private val functional: List<Prediction> by lazy {
@@ -224,6 +289,17 @@ class Engine(data: EngineData, private val history: History = History(null)) {
 
 
     companion object {
+        /** Guesses that are looked at in the text before them, and those that are offered. */
+        private const val MAX_GUESSES = 24
+        private const val SHOWN_GUESSES = 12
+
+        /** A trace can change the one before it to one of its next guesses, when that is better by this much. */
+        private const val REVISED = 4
+        private const val REVISE = 0.3f
+
+        /** How far the converter decides between Japanese guesses, from 0 for not at all to 1. */
+        private const val IN_CONTEXT = 0.7f
+
         private const val USER_ENGLISH_COST = 2500
         private const val USER_COST = 5000
         private const val USER_BONUS = 1000

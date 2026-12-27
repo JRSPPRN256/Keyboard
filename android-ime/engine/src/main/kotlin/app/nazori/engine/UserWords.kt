@@ -102,12 +102,14 @@ class UserWords(private val file: File) {
 /** What the user picked before, so that it comes first the next time. Stays on the device. */
 class History(private val file: File?) {
     private val counts = LinkedHashMap<Pair<String, String>, Int>()
+    private val pairs = LinkedHashSet<Pair<String, String>>()
 
     init {
         if (file != null && file.exists()) file.readLines().forEach { line ->
             val p = line.split('\t')
             val n = p.getOrNull(2)?.toIntOrNull()
             if (p.size == 3 && n != null) counts[p[0] to p[1]] = n
+            if (p.size == 2) pairs.add(p[0] to p[1])
         }
     }
 
@@ -119,14 +121,28 @@ class History(private val file: File?) {
         while (counts.size > MAX) counts.remove(counts.keys.first())
     }
 
+    /** Remembers two words that were chosen to stand together. */
+    fun recordPair(first: String, second: String) {
+        val pair = first to second
+        pairs.remove(pair)
+        pairs.add(pair)
+        while (pairs.size > MAX) pairs.remove(pairs.first())
+    }
+
     fun entries(): Map<Pair<String, String>, Int> = counts
 
+    fun pairs(): Set<Pair<String, String>> = pairs
+
     fun save() {
-        file?.writeAtomically(counts.entries.joinToString("") { (k, n) -> "${k.first}\t${k.second}\t$n\n" })
+        // A word has a count after it. A pair does not.
+        file?.writeAtomically(
+            counts.entries.joinToString("") { (k, n) -> "${k.first}\t${k.second}\t$n\n" } + pairs.joinToString("") { "${it.first}\t${it.second}\n" },
+        )
     }
 
     fun clear() {
         counts.clear()
+        pairs.clear()
         file?.delete()
     }
 

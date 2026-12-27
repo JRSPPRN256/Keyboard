@@ -30,6 +30,11 @@ class RomajiTest {
         assertTrue(Romaji.traceVariants("ちず").containsAll(listOf("chizu", "tizu")))
     }
 
+    @Test fun writesKanaInLetters() {
+        for ((kana, letters) in listOf("たなか" to "tanaka", "きっと" to "kitto", "まっちゃ" to "matcha", "しゃしん" to "shashin", "こーひー" to "kohi"))
+            assertEquals(letters, Romaji.toLetters(kana))
+    }
+
     @Test fun everyKanaHasATraceSpelling() {
         for (c in 'ぁ'..'ゔ') {
             // っ has no letter of its own: it is traced as part of the word around it.

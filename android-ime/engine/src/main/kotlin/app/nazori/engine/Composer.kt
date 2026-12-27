@@ -33,8 +33,8 @@ internal sealed interface Pick {
     /** Another way to write the active segment. */
     class Write(val candidate: Candidate) : Pick
 
-    /** Another reading of the last trace. */
-    class Retrace(val guess: SwipeGuess) : Pick
+    /** Another reading of the last trace, written as [candidate]. */
+    class Retrace(val guess: SwipeGuess, val candidate: Candidate) : Pick
 
     /** A word predicted after a commit. Picking it writes it and predicts again. */
     class Predict(val prediction: Engine.Prediction) : Pick
@@ -67,12 +67,20 @@ class Composer(private val engine: Engine, private val editor: Editor) {
     /** On for a field that takes the reading of a word: kana stay kana, and the letters as typed are the only other choice. */
     var readingOnly = false
 
+    /** On for fields that hold web or mail addresses: `tanaka` before `@` and `co` after a dot stay letters. */
+    var address = false
+
     private val pieces = ArrayList<Piece>()
     private val pins = ArrayList<Pin>()
     private var input = ConverterInput(emptyList())
     private var conversion = Conversion(emptyList(), 0)
     private var active = 0
     private var choices: List<Choice> = emptyList()
+
+    /** The end of the last text that was written from here, its last words, and the part of speech at its end. */
+    private var written = ""
+    private var writtenParts: List<Part> = emptyList()
+    private var rightmost = 0
 
     /** Index of the highlighted choice, or -1 while the best conversion is shown. */
     var selected = -1
@@ -106,11 +114,60 @@ class Composer(private val engine: Engine, private val editor: Editor) {
         return Lang.OTHER
     }
 
+    /** What the next trace goes on from. */
+    fun traceContext(): TraceContext {
+        val segments = conversion.segments
+        if (segments.isEmpty() || readingOnly) return TraceContext(editorContext(), writtenRid())
+        val last = pieces.last()
+        val lastStart = input.text.length - last.text.length
+        var from = maxOf(0, segments.size - CONTEXT_SEGMENTS)
+        while (segments[from].start > lastStart) from--
+        val lang = segments.subList(0, from).lastOrNull { it.lang != Lang.OTHER }?.lang ?: input.context
+        val rid = if (from > 0) segments[from - 1].tokens.last().rid else input.leftRid
+        val near = input.from(segments[from].start, lang, rid, (input.written + parts(segments.subList(0, from))).takeLast(REMEMBERED))
+        // A trace that was not touched since can still turn out to mean something else.
+        val open = last.kind == SpanKind.JA && last.guesses.firstOrNull()?.text == last.text && pins.none { it.end > lastStart }
+        return TraceContext(
+            context(), segments.last().tokens.last().rid, near,
+            if (open) last.guesses else null, if (open) near.withoutLast() else null,
+        )
+    }
+
+    private fun parts(segments: List<Segment>): List<Part> = segments.flatMap { s -> s.tokens.flatMap { it.parts } }
+
+    /** Remembers the end of [text], which is about to be written. [parts] are the last words, up to its end. */
+    private fun wrote(text: String, rid: Int, parts: List<Part>) {
+        written = text.takeLast(REMEMBERED)
+        writtenParts = parts.takeLast(REMEMBERED)
+        rightmost = rid
+    }
+
+    /** The words before the text being typed, or none when something else was written since. */
+    private fun partsBefore(): List<Part> =
+        if (written.isNotEmpty() && editor.before(written.length) == written) writtenParts else emptyList()
+
+    /** Part of speech of the word before the text being typed, or 0 when it is not known. */
+    private fun writtenRid(): Int {
+        if (written.isNotEmpty() && editor.before(written.length) == written) return rightmost
+        // Text that was there before: a word in kanji or katakana is most likely a noun.
+        val last = editor.before(1).lastOrNull() ?: return 0
+        return if (Kana.isJapanese(last) && last !in 'ぁ'..'ゟ') engine.noun else 0
+    }
+
+    /** Whether the text before the cursor is an address that goes on, so that everything is taken as typed. */
+    private fun inAddress(): Boolean {
+        if (!address) return false
+        val last = editor.before(ADDRESS_LOOKBACK).takeLastWhile { !it.isWhitespace() }
+        return last.all { it.code < 128 } && (last.any { it in ADDRESS_MARKS } || last.length == ADDRESS_LOOKBACK)
+    }
+
     /** Adds a tapped key. `-` is the long vowel mark. Digits and symbols are kept as they are. */
     fun letter(c: Char) {
+        if (inAddress() && isEmpty) { choices = emptyList(); editor.commit(c.toString()); return }
         choices = emptyList()
         val last = pieces.lastOrNull()
         when {
+            last != null && last.kind == SpanKind.EN && inAddress() -> pieces[pieces.lastIndex] = Piece(last.text + c, SpanKind.EN)
             !Converter.isLetter(c) && c != '-' -> pieces.add(Piece(c.toString(), SpanKind.LITERAL))
             last != null && last.kind == SpanKind.AUTO -> last.text += c
             else -> pieces.add(Piece(c.toString(), SpanKind.AUTO))
@@ -126,7 +183,17 @@ class Composer(private val engine: Engine, private val editor: Editor) {
             update()
             return
         }
+        if (inAddress()) {
+            val letters = asLetters(guesses)
+            pieces.add(piece(letters.firstOrNull() ?: return, letters, shift))
+            update()
+            return
+        }
         val g = guesses.firstOrNull() ?: return
+        g.before?.let { changed ->
+            val last = pieces.removeAt(pieces.lastIndex)
+            pieces.add(piece(changed, listOf(changed) + last.guesses.filter { it !== changed }, last.shift))
+        }
         if (g.lang == Lang.EN && needsSpace()) pieces.add(Piece(" ", SpanKind.LITERAL))
         pieces.add(piece(g, guesses, shift))
         update()
@@ -173,9 +240,21 @@ class Composer(private val engine: Engine, private val editor: Editor) {
     /** Writes [mark] (`,` or `.`) in the style that fits the text, and commits. Other marks are written as they are. */
     fun punctuate(mark: Char) {
         choices = emptyList()
+        if (address && (mark == '.' || inAddress()) && (if (isEmpty) context() != Lang.JA else pins.isEmpty())) { symbol(mark); return }
         val style = if (context() == Lang.EN) PunctuationStyle.HALF else punctuation
         val c = when (mark) { ',' -> style.comma; '.' -> style.period; else -> mark }
         commit()
+        choices = emptyList()
+        editor.commit(c.toString())
+    }
+
+    /** Commits, and writes [c] as it is. In an address, what was typed before a mark stays as typed too. */
+    fun symbol(c: Char) {
+        if (address && c in ADDRESS_MARKS && !isEmpty && pins.isEmpty()) {
+            val text = pieces.joinToString("") { if (it.kind == SpanKind.JA) Romaji.toLetters(it.text) else it.text }
+            clear()
+            editor.commit(text)
+        } else commit()
         choices = emptyList()
         editor.commit(c.toString())
     }
@@ -196,17 +275,38 @@ class Composer(private val engine: Engine, private val editor: Editor) {
         return true
     }
 
+    /** Remembers what the user chose in the first [end] characters: the words, and those they stand next to. */
+    private fun learn(end: Int = input.text.length) {
+        val chosen = pins.filter { it.end <= end }
+        if (!learns || chosen.isEmpty()) return
+        for (p in chosen) engine.record(p.choice)
+        var first: Part? = null
+        var firstChosen = false
+        fun next(p: Part, isChosen: Boolean) {
+            if (p.functional) return
+            if (p.lang == Lang.OTHER) { if (p.surface.isNotBlank()) first = null; return }
+            first?.let { if (isChosen || firstChosen) engine.recordPair(it.surface, p.surface) }
+            first = p; firstChosen = isChosen
+        }
+        for (p in input.written) next(p, false)
+        for (s in conversion.segments) for (t in s.tokens) {
+            if (t.end > end) return
+            for (p in t.parts) next(p, chosen.any { it.start <= t.start && t.end <= it.end })
+        }
+    }
+
     fun commit() {
         if (isEmpty) return
-        if (learns) for (p in pins) {
-            engine.record(Token(p.start, p.end, p.choice.surface, p.choice.reading, p.choice.lang, 0, 0))
-        }
+        learn()
         val text = composing
+        val predicts = !readingOnly && !inAddress()
         val last = conversion.segments.lastOrNull { it.lang != Lang.OTHER }
             ?.tokens?.lastOrNull { it.lang != Lang.OTHER }
+        if (readingOnly) wrote(text, 0, emptyList())
+        else wrote(text, conversion.segments.last().tokens.last().rid, input.written + parts(conversion.segments))
         clear()
         editor.commit(text)
-        if (last != null && !readingOnly) showPredictions(last.rid, last.lang)
+        if (last != null && predicts) showPredictions(last.rid, last.lang)
     }
 
     /** After a commit, offers what may come next. Typing anything replaces these. */
@@ -221,6 +321,9 @@ class Composer(private val engine: Engine, private val editor: Editor) {
         } else predicted
         selected = -1
     }
+
+    /** Whether the predictions still fit when [text] is before the cursor. */
+    fun follows(text: String): Boolean = written.isNotEmpty() && text.endsWith(written)
 
     /** Forgets the text being typed without writing it. */
     fun clear() {
@@ -304,6 +407,7 @@ class Composer(private val engine: Engine, private val editor: Editor) {
                 if (!isEmpty) return
                 val prediction = p.prediction
                 choices = emptyList()
+                wrote(prediction.surface, prediction.rid, partsBefore() + prediction.part)
                 editor.commit(prediction.surface)
                 if (prediction.lang != Lang.OTHER) showPredictions(prediction.rid, prediction.lang)
             }
@@ -313,25 +417,32 @@ class Composer(private val engine: Engine, private val editor: Editor) {
                 val prefix = conversion.segments.take(active).joinToString("") { it.surface }
                 val joiner = if (p.candidate.lang == Lang.EN) " " else ""
                 val text = prefix + p.candidate.surface + joiner + p.prediction.surface
-                if (learns) engine.record(
-                    Token(segment.start, segment.end, p.candidate.surface, p.candidate.reading, p.candidate.lang, 0, 0),
-                )
+                pins.removeAll { it.start < segment.end && it.end > segment.start }
+                pins.add(Pin(segment.start, segment.end, p.candidate))
+                convert()
+                learn()
+                val parts = input.written + parts(conversion.segments) + p.prediction.part
                 clear()
+                wrote(text, p.prediction.rid, parts)
                 editor.commit(text)
                 if (!readingOnly) showPredictions(p.prediction.rid, p.prediction.lang)
             }
             is Pick.Retrace -> {
                 val last = pieces.removeAt(pieces.lastIndex)
                 if (last.guesses.isEmpty()) { pieces.add(last); return }
-                pieces.add(piece(p.guess, last.guesses, last.shift))
-                if (learns) engine.record(Token(0, 0, p.guess.text, p.guess.text, p.guess.lang, 0, 0))
+                val start = input.text.length - last.text.length
+                pins.removeAll { it.end > start }
+                val changed = piece(p.guess, last.guesses, last.shift)
+                pieces.add(changed)
+                // What was offered is what gets written, also when the text around it would make another word more likely.
+                pins.add(Pin(start, start + changed.text.length, p.candidate))
                 update()
             }
         }
     }
 
     private fun convert() {
-        input = ConverterInput(pieces.map { Span(it.text, it.kind) }, pins.toList(), editorContext())
+        input = ConverterInput(pieces.map { Span(it.text, it.kind) }, pins.toList(), editorContext(), writtenRid(), partsBefore())
         conversion = if (readingOnly) asReading() else engine.convert(input)
     }
 
@@ -366,10 +477,12 @@ class Composer(private val engine: Engine, private val editor: Editor) {
         if (input.text.length <= MAX_INPUT) return
         var cut = 0
         var surface = 0
+        var rid = 0
         for (s in conversion.segments) {
             if (input.text.length - s.end < KEEP_INPUT) break
             cut = s.end
             surface += s.surface.length
+            rid = s.tokens.last().rid
         }
         if (cut == 0) return
         val text = composing.substring(0, surface)
@@ -382,8 +495,11 @@ class Composer(private val engine: Engine, private val editor: Editor) {
                 left = 0
             }
         }
+        learn(cut)
+        val parts = input.written + parts(conversion.segments.filter { it.end <= cut })
         val moved = pins.filter { it.start >= cut }.map { Pin(it.start - cut, it.end - cut, it.choice) }
         pins.clear(); pins.addAll(moved)
+        wrote(text, rid, parts)
         editor.commit(text)
         convert()
     }
@@ -396,13 +512,14 @@ class Composer(private val engine: Engine, private val editor: Editor) {
         val last = pieces.last()
         val retraces = if (active == conversion.segments.lastIndex || segment.end == input.text.length) {
             last.guesses.filter { !it.text.equals(last.text, ignoreCase = true) }
-                .take(MAX_RETRACES).map { Choice(preview(it), Pick.Retrace(it)) }
+                .take(MAX_RETRACES).map { g -> preview(g, last.shift).let { Choice(it.surface, Pick.Retrace(g, it)) } }
         } else emptyList()
-        // Right after a trace, a wrong word is more likely than a wrong spelling of the right word.
-        // Fill-in predictions (current word + what may follow) sit after the leading candidates,
+        // Right after a trace, a wrong word is more likely than a wrong spelling of the right word, so other readings
+        // come first. Fill-in predictions (current word + what may follow) sit after the leading candidates,
         // marked with ▸ so they are not mistaken for conversions of what was typed.
         val seen = HashSet<String>()
-        choices = (writes.take(LEADING_WRITES) + fills(segment, ways) + retraces + writes.drop(LEADING_WRITES))
+        choices = (writes.take(LEADING_WRITES) + retraces.take(LEADING_RETRACES) + fills(segment, ways) +
+            retraces.drop(LEADING_RETRACES) + writes.drop(LEADING_WRITES))
             .filter { seen.add(it.text) }
     }
 
@@ -411,7 +528,7 @@ class Composer(private val engine: Engine, private val editor: Editor) {
      * Only for the last segment, which is where typing continues.
      */
     private fun fills(segment: Segment, ways: List<Candidate>): List<Choice> {
-        if (readingOnly || active != conversion.segments.lastIndex) return emptyList()
+        if (readingOnly || active != conversion.segments.lastIndex || inAddress()) return emptyList()
         val base = ways.firstOrNull() ?: return emptyList()
         if (base.surface.isBlank() || base.lang == Lang.OTHER) return emptyList()
         val rid = if (base.rid > 0) base.rid
@@ -422,10 +539,14 @@ class Composer(private val engine: Engine, private val editor: Editor) {
             .map { Choice("▸" + base.surface + joiner + it.surface, Pick.Fill(base, it)) }
     }
 
-    /** How a guess would look when converted on its own. */
-    private fun preview(g: SwipeGuess): String =
-        if (g.lang == Lang.EN || readingOnly) g.text
-        else engine.convert(ConverterInput(listOf(Span(g.text, SpanKind.JA)))).surface
+    /** How a guess is written when it is converted on its own. */
+    private fun preview(g: SwipeGuess, shift: Boolean): Candidate {
+        if (g.lang == Lang.EN || readingOnly) return piece(g, emptyList(), shift).let { Candidate(it.text, it.text, g.lang) }
+        val tokens = engine.convert(ConverterInput(listOf(Span(g.text, SpanKind.JA)))).segments.flatMap { it.tokens }
+        return Candidate(
+            tokens.joinToString("") { it.surface }, g.text, Lang.JA, tokens.first().lid, tokens.last().rid, tokens.flatMap { it.parts },
+        )
+    }
 
     private fun show() {
         var from = 0
@@ -438,7 +559,18 @@ class Composer(private val engine: Engine, private val editor: Editor) {
         private const val MAX_INPUT = 60
         private const val KEEP_INPUT = 30
         private const val MAX_RETRACES = 6
+        /** How many segments before a trace are converted again with each guess. */
+        private const val CONTEXT_SEGMENTS = 2
+        private const val REMEMBERED = 12
         private const val LEADING_WRITES = 2
+        private const val LEADING_RETRACES = 3
         private const val MAX_FILLS = 6
+        private const val ADDRESS_LOOKBACK = 24
+        private const val ADDRESS_MARKS = ".@:/"
+
+        /** [guesses] for a field that takes letters only: kana are written the way they were traced. */
+        fun asLetters(guesses: List<SwipeGuess>): List<SwipeGuess> = guesses.map {
+            if (it.lang == Lang.EN) it else SwipeGuess(Lang.EN, Romaji.toLetters(it.text), it.score, it.shape)
+        }.distinctBy { it.text }
     }
 }

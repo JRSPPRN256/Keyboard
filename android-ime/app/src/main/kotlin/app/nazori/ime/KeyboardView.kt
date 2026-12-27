@@ -95,6 +95,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private var traceOn = false
     private var usedLongPress = false
     private var spaceSteps = 0
+    /** The space key was slid, also when the finger came back to where it started. */
+    private var slid = false
     private var xs = FloatArray(512)
     private var ys = FloatArray(512)
     private var count = 0
@@ -281,6 +283,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         pressed = key
         usedLongPress = false
         spaceSteps = 0
+        slid = false
         traceOn = false
         count = 0
         travelled = 0f
@@ -319,6 +322,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             if (steps != spaceSteps) {
                 listener.onMoveSelection(steps - spaceSteps)
                 spaceSteps = steps
+                slid = true
             }
             return
         }
@@ -340,7 +344,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         handler.removeCallbacks(repeat)
         val key = pressed
         val traced = traceOn
-        val done = usedLongPress || spaceSteps != 0
+        val done = usedLongPress || slid
         pointer = -1; pressed = null; traceOn = false
         if (key != null && !done) {
             val g = geometry

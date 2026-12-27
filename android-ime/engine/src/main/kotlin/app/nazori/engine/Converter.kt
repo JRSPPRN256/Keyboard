@@ -24,7 +24,13 @@ class Span(val text: String, val kind: SpanKind)
 /** A surface the user chose for the characters [start, end) of the input. */
 class Pin(val start: Int, val end: Int, val choice: Candidate)
 
-class ConverterInput(val spans: List<Span>, val pins: List<Pin> = emptyList(), val context: Lang = Lang.OTHER) {
+class ConverterInput(
+    val spans: List<Span>, val pins: List<Pin> = emptyList(), val context: Lang = Lang.OTHER,
+    /** Part of speech of the word before the input, or 0 when it is not known. */
+    val leftRid: Int = 0,
+    /** The last words before the input, as far as they are known. */
+    val written: List<Part> = emptyList(),
+) {
     val text: String = spans.joinToString("") { it.text }
     internal val kinds = Array(text.length) { SpanKind.AUTO }
     /** Words may not cross a wall. `walls[i]` is true when there is one just before character i. */
@@ -42,6 +48,25 @@ class ConverterInput(val spans: List<Span>, val pins: List<Pin> = emptyList(), v
         }
         for (p in pins) { walls[p.start] = true; walls[p.end] = true; pinAt[p.start] = p }
     }
+
+    /** The input with [more] at its end. */
+    internal operator fun plus(more: Span) = ConverterInput(spans + more, pins, context, leftRid, written)
+
+    internal fun withoutLast(): ConverterInput {
+        val end = text.length - spans.last().text.length
+        return ConverterInput(spans.dropLast(1), pins.filter { it.end <= end }, context, leftRid, written)
+    }
+
+    /** The input from character [start], which comes after the words in [written] and a word with the given language and part of speech. */
+    internal fun from(start: Int, context: Lang, leftRid: Int, written: List<Part>): ConverterInput {
+        val rest = ArrayList<Span>()
+        var at = 0
+        for (s in spans) {
+            if (at >= start) rest.add(s) else if (at + s.text.length > start) rest.add(Span(s.text.substring(start - at), s.kind))
+            at += s.text.length
+        }
+        return ConverterInput(rest, pins.filter { it.start >= start }.map { Pin(it.start - start, it.end - start, it.choice) }, context, leftRid, written)
+    }
 }
 
 class Token(
@@ -52,6 +77,8 @@ class Token(
     val lang: Lang,
     val lid: Int,
     val rid: Int,
+    /** The words it is made of. There is more than one when the user chose a whole phrase. */
+    val parts: List<Part> = emptyList(),
 )
 
 /** A phrase: one content word and the particles after it. Candidates are offered per segment. */
@@ -67,8 +94,16 @@ class Conversion(val segments: List<Segment>, val cost: Int) {
     val surface: String = segments.joinToString("") { it.surface }
 }
 
-/** [lid] and [rid] are the parts of speech at its edges, or -1 for a plain noun. */
-class Candidate(val surface: String, val reading: String, val lang: Lang, val lid: Int = -1, val rid: Int = -1)
+/** One word inside a candidate or a committed text. [functional] is true for particles and endings. */
+class Part(val surface: String, val reading: String, val lang: Lang, val functional: Boolean)
+
+/**
+ * [lid] and [rid] are the parts of speech at its edges, or -1 for a plain noun.
+ * [parts] are the words it is made of, or empty when it is only the kana or the letters as typed.
+ */
+class Candidate(
+    val surface: String, val reading: String, val lang: Lang, val lid: Int = -1, val rid: Int = -1, val parts: List<Part> = emptyList(),
+)
 
 /** Weights of the lattice, in Mozc's cost units (500 per nat). */
 class ConverterWeights(
@@ -95,6 +130,10 @@ class ConverterWeights(
     val inflected: Int = 6000,
     /** The same for candidates made of several words. */
     val patchwork: Int = 3000,
+    /** How much more a word may cost than another with the same sound, when it belongs to a word near it. */
+    val pair: Int = 4000,
+    /** How much cheaper a text is for each pair of words that belong together. */
+    val paired: Int = 1500,
 )
 
 /**
@@ -109,6 +148,8 @@ class Converter(
     /** The first is the general one. The others hold the user's words, which are written as registered. */
     private val english: List<EnDictionary>,
     private val bonus: Bonus = Bonus.NONE,
+    /** Pairs of words, the ones that count more first. */
+    private val pairs: List<Pairs> = emptyList(),
     private val weights: ConverterWeights = ConverterWeights(),
 ) {
     /** Lower cost for words that the user or the chosen genres prefer. */
@@ -130,6 +171,7 @@ class Converter(
         val dictionary: Int, val readingId: Int, val entry: Int,
         private val fixedSurface: String?, private val fixedReading: String?,
         val functional: Boolean, val space: Boolean = false, val unknown: Boolean = false,
+        private val chosen: List<Part> = emptyList(),
     ) {
         var total = Int.MAX_VALUE
         var previous: Node? = null
@@ -138,7 +180,10 @@ class Converter(
         var context = lang
         fun surface(c: Converter): String = fixedSurface ?: c.japanese[dictionary].surface(readingId, entry)
         fun reading(c: Converter): String = fixedReading ?: c.japanese[dictionary].reading(readingId)
-        fun token(c: Converter) = Token(start, end, surface(c), reading(c), lang, lid, rid)
+        fun parts(c: Converter): List<Part> = chosen.ifEmpty { listOf(Part(surface(c), reading(c), lang, functional)) }
+        fun token(c: Converter) = Token(start, end, surface(c), reading(c), lang, lid, rid, parts(c))
+        /** Whether another word of the dictionary can take its place. */
+        val open get() = dictionary >= 0 && !functional
     }
 
     private class Lattice(val from: Int, val to: Int) {
@@ -196,7 +241,7 @@ class Converter(
                 val c = pin.choice
                 val lid = if (c.lid >= 0) c.lid else grammar.noun
                 val rid = if (c.rid >= 0) c.rid else grammar.noun
-                add(Node(pin.start, pin.end, lid, rid, 0, c.lang, -1, 0, 0, c.surface, c.reading, functional = false))
+                add(Node(pin.start, pin.end, lid, rid, 0, c.lang, -1, 0, 0, c.surface, c.reading, functional = false, chosen = c.parts))
                 continue
             }
             when (input.kinds[i]) {
@@ -313,17 +358,101 @@ class Converter(
     fun convert(input: ConverterInput): Conversion {
         val n = input.text.length
         if (n == 0) return Conversion(emptyList(), 0)
-        val lattice = build(input, 0, n, boundary(0, input.context), CONVERT_ENTRIES)
+        val lattice = build(input, 0, n, boundary(0, input.context, input.leftRid), CONVERT_ENTRIES)
         val end = boundary(n, Lang.OTHER)
         var best: Node? = null
         for (p in lattice.endingAt(n)) {
             val t = p.total + link(p, end)
             if (t < end.total || best == null) { end.total = t; best = p }
         }
-        val path = ArrayDeque<Node>()
+        val path = ArrayList<Node>()
         var at: Node? = best
-        while (at != null && at.end > 0) { path.addFirst(at); at = at.previous }
-        return Conversion(segments(path), end.total)
+        while (at != null && at.end > 0) { path.add(at); at = at.previous }
+        path.reverse()
+        val pairs = pair(input, path)
+        return Conversion(segments(path), end.total - pairs * weights.paired)
+    }
+
+    /** A word on the path or before it. [node] is its place on the path, or -1 when it cannot be changed. */
+    private class Place(val surface: String, val functional: Boolean, val node: Int)
+
+    /** Changes words on [path] to others with the same sound that belong to a word near them. Returns how many belong together. */
+    private fun pair(input: ConverterInput, path: ArrayList<Node>): Int {
+        if (pairs.isEmpty()) return 0
+        var count = 0
+        val places = ArrayList<Place?>()
+        // Nothing belongs together across a symbol, which is null here. A space only separates English words.
+        fun add(p: Part, node: Int) {
+            if (p.lang != Lang.OTHER || p.functional || p.surface[0].isDigit()) places.add(Place(p.surface, p.functional, node))
+            else if (p.surface.isNotBlank()) places.add(null)
+        }
+        for (p in input.written) add(p, -1)
+        for ((i, n) in path.withIndex()) for (p in n.parts(this)) add(p, if (n.open) i else -1)
+        for (j in 1 until places.size) {
+            if (places[j]?.functional != false) continue
+            val particles = StringBuilder()
+            var near = 0
+            for (i in j - 1 downTo 0) {
+                val first = places[i] ?: break
+                if (first.functional) { if (near == 0) particles.insert(0, first.surface); continue }
+                if (++near > REACH) break
+                if (near > 1) {
+                    particles.clear()
+                    var k = i + 1
+                    while (places[k]!!.functional) particles.append(places[k++]!!.surface)
+                    // Only a word with a particle after it goes on past the next word.
+                    if (particles.isEmpty()) continue
+                }
+                if (pairs.any { join(path, places, i, j, particles.toString(), it) }) { count++; break }
+            }
+        }
+        return count
+    }
+
+    /** Whether words [i] and [j] belong together by [pairs], if need be after a change to one or both of them. */
+    private fun join(path: ArrayList<Node>, places: ArrayList<Place?>, i: Int, j: Int, particles: String, pairs: Pairs): Boolean {
+        val a = places[i]!!
+        val b = places[j]!!
+        if (pairs.joins(a.surface, b.surface, particles)) return true
+        val firsts = same(path, a)
+        val seconds = same(path, b)
+        if (firsts.none { pairs.isSecond(it.first?.surface(this) ?: a.surface) } && seconds.none { pairs.isSecond(it.first?.surface(this) ?: b.surface) }) return false
+        var least = weights.pair + 1
+        var first: Node? = null
+        var second: Node? = null
+        for ((n, extraN) in firsts) for ((m, extraM) in seconds) {
+            if (extraN + extraM >= least) continue
+            if (!pairs.joins(n?.surface(this) ?: a.surface, m?.surface(this) ?: b.surface, particles)) continue
+            least = extraN + extraM; first = n; second = m
+        }
+        if (least > weights.pair) return false
+        first?.let { path[a.node] = it; places[i] = Place(it.surface(this), false, a.node) }
+        second?.let { path[b.node] = it; places[j] = Place(it.surface(this), false, b.node) }
+        return true
+    }
+
+    /**
+     * The word at [place] as it is (null), and the others with the same reading, each with what it costs more than that one.
+     * A word in hiragana stays: it is mostly one that says little by itself, as in 人によって and 赤くなって.
+     */
+    private fun same(path: List<Node>, place: Place): List<Pair<Node?, Int>> {
+        val out = arrayListOf<Pair<Node?, Int>>(null to 0)
+        if (place.node < 0 || place.surface.all { it in 'ぁ'..'ゟ' }) return out
+        val now = path[place.node]
+        val left = path.getOrNull(place.node - 1)
+        val right = path.getOrNull(place.node + 1)
+        fun around(lid: Int, rid: Int) =
+            (if (left == null) 0 else grammar.cost(left.rid, lid)) + (if (right == null) 0 else grammar.cost(rid, right.lid))
+        val before = now.cost + around(now.lid, now.rid)
+        val dict = japanese[now.dictionary]
+        for (e in dict.entryStart(now.readingId) until dict.entryStart(now.readingId + 1)) {
+            if (e == now.entry || grammar.isFunctional(dict.lid(e))) continue
+            val cost = dict.cost(e) - bonus.japanese(now.dictionary, e)
+            val extra = cost + around(dict.lid(e), dict.rid(e)) - before
+            if (extra > weights.pair) continue
+            out.add(Node(now.start, now.end, dict.lid(e), dict.rid(e), cost, Lang.JA, now.dictionary, now.readingId, e, null, null, false) to extra)
+        }
+        return out
     }
 
     private fun segments(path: Collection<Node>): List<Segment> {
@@ -351,11 +480,11 @@ class Converter(
     fun candidates(input: ConverterInput, conversion: Conversion, index: Int, max: Int = 40): List<Candidate> {
         val segment = conversion.segments[index]
         // The current choice for this segment must not block the others.
-        val open = ConverterInput(input.spans, input.pins.filter { it.end <= segment.start || it.start >= segment.end }, input.context)
+        val open = ConverterInput(input.spans, input.pins.filter { it.end <= segment.start || it.start >= segment.end }, input.context, input.leftRid, input.written)
         val before = conversion.segments.getOrNull(index - 1)?.tokens?.last()
         var context = input.context
         for (s in conversion.segments.subList(0, index)) if (s.lang != Lang.OTHER) context = s.lang
-        val left = boundary(segment.start, context, before?.rid ?: 0)
+        val left = boundary(segment.start, context, before?.rid ?: input.leftRid)
         val lattice = build(open, segment.start, segment.end, left, CANDIDATE_ENTRIES)
         val after = conversion.segments.getOrNull(index + 1)?.tokens?.first()
         val right = boundary(segment.end, Lang.OTHER, after?.lid ?: 0)
@@ -373,7 +502,10 @@ class Converter(
                 val surface = nodes.joinToString("") { it.surface(this) }
                 if (surface !in out) {
                     val lang = nodes.firstOrNull { it.lang != Lang.OTHER }?.lang ?: Lang.OTHER
-                    out[surface] = Candidate(surface, nodes.joinToString("") { it.reading(this) }, lang, nodes.first().lid, nodes.last().rid)
+                    out[surface] = Candidate(
+                        surface, nodes.joinToString("") { it.reading(this) }, lang, nodes.first().lid, nodes.last().rid,
+                        nodes.flatMap { it.parts(this) },
+                    )
                 }
                 continue
             }
@@ -384,7 +516,9 @@ class Converter(
             }
         }
         addPlainForms(open, segment, out)
-        return out.values.toList()
+        // What is shown now comes first, also when a word near it decided it.
+        val shown = out.remove(segment.surface) ?: return out.values.toList()
+        return listOf(shown) + out.values
     }
 
     /**
@@ -416,6 +550,8 @@ class Converter(
 
     companion object {
         private const val MAX_WORD = 40
+        /** How many words back a pair is looked for. */
+        private const val REACH = 3
         private const val CONVERT_ENTRIES = 24
         private const val CANDIDATE_ENTRIES = 160
         private const val MAX_STEPS = 6000

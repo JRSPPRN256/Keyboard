@@ -44,6 +44,8 @@ object Fixture {
         noun("こんな", "こんな", 3500), noun("ほん", "本", 3500), noun("こーひー", "コーヒー", 4500),
         noun("がっこう", "学校", 3800), noun("かこう", "加工", 5000), noun("しゃしん", "写真", 4000),
         noun("ついか", "追加", 4000), noun("さめ", "鮫", 5000), noun("い", "胃", 6000), noun("にわ", "庭", 5000),
+        noun("あめ", "雨", 4000), noun("あめ", "飴", 5200), noun("うで", "腕", 4500),
+        JaWord("ふっ", VERB, VERB, 3800, "振っ"), JaWord("ふっ", VERB, VERB, 4300, "降っ"),
         JaWord("は", PARTICLE, PARTICLE, 800, "は"), JaWord("の", PARTICLE, PARTICLE, 700, "の"),
         JaWord("で", PARTICLE, PARTICLE, 900, "で"), JaWord("を", PARTICLE, PARTICLE, 800, "を"),
         JaWord("に", PARTICLE, PARTICLE, 850, "に"), JaWord("と", PARTICLE, PARTICLE, 950, "と"),
@@ -68,6 +70,7 @@ object Fixture {
             LetterTrie.build(trace(japanese.filter { it.lid !in functional })),
             LetterTrie.build(trace(japanese.filter { it.lid in functional }).map { it.reversed() }),
             EnDictionary.buildTrace(english, NOUN),
+            Pairs.parse(sequenceOf("# 組", "降\tが\t雨 雪", "振\tを\t腕")),
         )
     }
 
@@ -99,8 +102,10 @@ object Fixture {
         return Triple(xs.toFloatArray(), ys.toFloatArray(), g)
     }
 
-    fun Engine.trace(letters: String, context: Lang = Lang.OTHER): List<SwipeGuess> {
+    fun Engine.trace(letters: String, context: Lang = Lang.OTHER) = trace(letters, TraceContext(context))
+
+    fun Engine.trace(letters: String, before: TraceContext): List<SwipeGuess> {
         val (x, y, g) = path(letters)
-        return decode(x, y, x.size, g, context)
+        return decode(x, y, x.size, g, before)
     }
 }

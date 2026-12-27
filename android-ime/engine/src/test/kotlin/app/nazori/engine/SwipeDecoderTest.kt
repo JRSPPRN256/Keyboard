@@ -22,6 +22,15 @@ class SwipeDecoderTest {
         assertEquals("ほんの", engine.trace("hono").first().text)
     }
 
+    @Test fun joinsTwoWordsInOneTrace() {
+        assertEquals("てんきついか", engine.trace("tenkitsuika").first().text)
+        assertEquals("しゃしんけんさくは", engine.trace("shashinkensakuha").first().text)
+    }
+
+    @Test fun readsEndingsAloneAfterAWordTheyFit() {
+        assertEquals("ました", engine.trace("mashita", TraceContext(Lang.JA, Fixture.VERB)).first().text)
+    }
+
     @Test fun contextPrefersTheSameLanguage() {
         assertEquals(Lang.EN, engine.trace("same", Lang.EN).first().lang)
         assertEquals(Lang.JA, engine.trace("same", Lang.JA).first().lang)
@@ -29,8 +38,8 @@ class SwipeDecoderTest {
 
     @Test fun ignoresTaps() {
         val g = KeyLayout.SWIPE.geometry(108f, 150f)
-        assertEquals(0, engine.decode(floatArrayOf(5f), floatArrayOf(5f), 1, g, Lang.OTHER).size)
-        assertTrue(engine.decode(FloatArray(5) { 5f }, FloatArray(5) { 5f }, 5, g, Lang.OTHER).size <= 12)
+        assertEquals(0, engine.decode(floatArrayOf(5f), floatArrayOf(5f), 1, g).size)
+        assertTrue(engine.decode(FloatArray(5) { 5f }, FloatArray(5) { 5f }, 5, g).size <= 12)
     }
 
     @Test fun commaKeyInTraceMeansLongVowel() {
@@ -55,7 +64,7 @@ class SwipeDecoderTest {
             }
             xs.add(x); ys.add(y)
         }
-        val guesses = engine.decode(xs.toFloatArray(), ys.toFloatArray(), xs.size, g, Lang.JA)
+        val guesses = engine.decode(xs.toFloatArray(), ys.toFloatArray(), xs.size, g, TraceContext(Lang.JA))
         assertEquals("こーひー", guesses.first().text)
     }
 

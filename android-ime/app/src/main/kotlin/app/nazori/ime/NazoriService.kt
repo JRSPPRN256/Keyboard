@@ -31,6 +31,7 @@ import app.nazori.engine.Engine
 import app.nazori.engine.KeyGeometry
 import app.nazori.engine.Lang
 import app.nazori.engine.SwipeGuess
+import app.nazori.engine.TraceContext
 import app.nazori.engine.UserWord
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -43,15 +44,16 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
     private var bar: CandidateBar? = null
     private var register: View? = null
     private var undoButton: View? = null
+    private var pasteButton: View? = null
     private var expandButton: TextView? = null
     private var candidatePanel: ScrollView? = null
     private var candidateGrid: LinearLayout? = null
     private var expanded = false
-    private var emojiPanel: ScrollView? = null
+    private var emojiPanel: EmojiPanel? = null
     private var emojiBottomBar: View? = null
     private var emojiOpen = false
 
-    /** Text goes in as typed: passwords and numbers. Address fields convert like ordinary text. */
+    /** Text goes in as typed: passwords and numbers. Address fields convert, except for what is part of an address. */
     private var raw = false
     private var secret = false
     private var addressField = false
@@ -66,12 +68,22 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
     private class Pending(val guesses: Future<List<SwipeGuess>>, val shift: Boolean, val raw: Boolean)
     private var pending: Pending? = null
 
-    /** A trace made before the dictionaries have loaded. It is read once they are ready, not dropped. */
-    private class QueuedTrace(
-        val xs: FloatArray, val ys: FloatArray, val count: Int, val keys: KeyGeometry,
-        val shift: Boolean, val raw: Boolean, val secret: Boolean,
-    )
-    private val queuedTraces = ArrayList<QueuedTrace>()
+    /** What was typed before the dictionaries have loaded, from the first trace on. It is done in order once they are ready. */
+    private val waiting = ArrayList<() -> Unit>()
+
+    /** Puts [step] off until the dictionaries are ready. Returns false when it can be done now. */
+    private fun later(step: () -> Unit): Boolean {
+        // A field that takes text as typed only has to wait behind a trace.
+        if (Engines.state != Engines.State.Loading || raw && waiting.isEmpty()) return false
+        waiting.add(step)
+        return true
+    }
+
+    private fun runWaiting() {
+        val steps = waiting.toList()
+        waiting.clear()
+        steps.forEach { it() }
+    }
 
     /** Candidate readings of a trace in a field that takes text as typed, such as a password field. */
     private var rawCandidates: List<String> = emptyList()
@@ -120,14 +132,10 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         prefs = Prefs(this)
         prefs.store.registerOnSharedPreferenceChangeListener(onChange)
         Engines.load(this) {
-            Engines.ready?.let { engine ->
-                composer = Composer(engine, this)
-                val queued = queuedTraces.toList()
-                queuedTraces.clear()
-                queued.forEach { trace(engine, it) }
-            }
+            Engines.ready?.let { composer = Composer(it, this) }
             applyField()
             applySettings()
+            runWaiting()
             refreshBar()
         }
     }
@@ -160,6 +168,16 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
             minWidth = (56 * resources.displayMetrics.density).toInt()
             setOnClickListener { undoLast() }
         }.also { this.undoButton = it }
+        // The shortcuts give way to the predictions after a commit, so this one gets a place of its own then.
+        val paste = TextView(this).apply {
+            text = "📋"
+            contentDescription = getString(R.string.bar_paste)
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18f)
+            setTextColor(getColor(R.color.text))
+            minWidth = (44 * resources.displayMetrics.density).toInt()
+            setOnClickListener { paste() }
+        }.also { this.pasteButton = it }
         val expand = TextView(this).apply {
             text = "⌄"
             contentDescription = getString(R.string.bar_expand)
@@ -175,24 +193,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
             addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             visibility = View.GONE
         }.also { this.candidatePanel = it }
-        val emojiGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                val emojis = listOf("😀","😂","😃","😅","😉","😎","😘","😗","😚","🤗","🤨","😑","🙄","😣","😮","😪","🥱","😌","😜","🤤","😔","🙃","😲","🙁","😟","😢","😦","😨","🤯","😱","🥶","🤪","😡","🤬","🤕","🤮","😇","🥺","🤠","🤫","🧐","😈","👹","💀","🤖","😺","😹","😼","😿","👋","🖐️","🖖","🤌","🤞","🤘","👈","👆","👇","👎","👊","🤜","🙌","🤲","✍️","🤳","🦵","👂","🧠","👀","👅","💋","❤️","💚","💜","🤍","💔","💕","💗","💘","💟","✝️","🕉️","🔯","☯️","🛐","♈","♊","♍","♏","♑","♓","⚛️","☣️","📳","🈚","🈺","🆚","🉐","㊗️","🈵","🈲","🆎","🅾️","❌","🛑","📛","💢","🚷","🚳","🔞","🚭","❓","‼️","🔅","〽️","🚸","🔰","✅","💹","✳️","💠","🌀","🏧","♿","🈳","🛃","🛅","🚺","⚧️","🚮","🈁","ℹ️","🔡","🔠","🆗","🆕","0️⃣","2️⃣","4️⃣","6️⃣","9️⃣","🐶","🐭","🐰","🐼","🐯","🐮","🐸","🙈","🐒","🐧","🐤","🦅","🦇","🐴","🐝","🦋","🐞","🦟","🦂","🐍","🦖","🐙","🦐","🐡","🐟","🐳","🦈","🐆","🦍","🐘","🦏","🐫","🐃","🐄","🐖","🐑","🐐","🐩","🐈","🦃","🦜","🦩","🦝","🦡","🦥","🐀","🦔","🌲","🌴","🌿","🍀","🍃","🍁","🌾","🌷","🥀","🌼","🌞","🌛","🌚","🌖","🌑","🌓","🌙","🌍","🪐","🌟","⚡","💥","🌪️","☀️","🌥️","🌦️","⛈️","🌨️","⛄","💨","💦","☂️","🌫️","🍐","🍋","🍉","🍓","🍈","🥭","🥥","🍅","🥑","🥬","🫑","🥕","🧄","🥔","🥐","🥖","🧀","🍳","🥞","🥩","🍖","🍔","🍕","🥪","🌮","🫔","🥘","🥫","🍜","🍣","🥟","🍤","🍚","🍥","🍢","🍧","🍦","🧁","🎂","🍬","🍿","🍪","🥜","🍼","☕","🧃","🧋","🍺","🍷","🍸","🧉","🧊","🍴","🥡","🧂","🏀","⚾","🎾","🥏","🪀","🏸","🏑","🏏","⛳","🏹","🤿","🥋","🛼","⛸️","🎿","🏂","🏋️","⛹️","🤾","🏇","🏄","🚣","🚴","🥇","🥉","🎖️","🎗️","🎭","🎬","🎧","🎹","🪘","🪗","🪕","🎲","🎯","🎰","🚗","🚙","🚎","🚓","🚐","🚚","🚜","🦼","🚲","🛺","🚔","🚘","🚡","🚟","🚞","🚄","🚈","🚆","🚊","🛫","💺","🛰️","🛸","⌛","⌚","⏱️","🕰️","🕧","🕑","🕒","🕓","🕔","🕕","🕢","🕣","🕤","🕥","🕦","🏘️","🏗️","🏢","🏣","🏥","🏪","🏩","🏛️","🕌","🕋","⛺","🌃","🌄","🌆","🎠","🎡","💈","🖼️","🪡","👓","🥽","🦺","👕","🧣","🧦","👘","🩱","🩳","👚","👝","🎒","👞","🥾","👡","👢","👒","🎓","⛑️","💍","🔇","🔉","📢","📯","🎵","💱","💴","💶","🪙","⚖️","🧰","🔨","🛠️","🪚","🪤","⛓️","🔫","🧨","🗡️","🛡️","⚰️","⚱️","🔮","🔭","🕳️","🩺","💉","🦠","🌡️","🪠","🧻","🚰","🛁","🪥","🧽","🛒","📲","📞","🔋","🔌","🖥️","⌨️","💽","💿","🧮","🎞️","📺","📹","🔍","🕯️","🔦","🪔","📖","📘","📚","📒","📜","🗞️","🔖","💸","✉️","📨","📥","📫","📬","📮","✒️","🖊️","🖍️","💼","📂","📆","🗓️","📈","📊","📌","🖇️","📐","🗃️","🗑️","🔓","🔑","💬","🗨️","💭","🫲","🫰","🫶","🦿","🫀")
-        for (chunk in emojis.chunked(8)) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (e in chunk) row.addView(TextView(this).apply {
-                text = e; gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 30f)
-                includeFontPadding = false
-                minHeight = (56 * resources.displayMetrics.density).toInt()
-                setOnClickListener { onText(e) }
-            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            emojiGrid.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        }
-        val emojiPanelView = ScrollView(this).apply {
-            setBackgroundColor(getColor(R.color.board))
-            addView(emojiGrid, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            visibility = View.GONE
-        }.also { this.emojiPanel = it }
+        val emojiPanelView = EmojiPanel(this) { onText(it) }.also { this.emojiPanel = it }
         // Bottom bar under the emoji panel, Gboard-style: globe at the left,
         // then shortcut buttons like the top bar.
         fun bottomButton(label: String, desc: String, action: () -> Unit) = TextView(this).apply {
@@ -219,6 +220,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         val top = LinearLayout(this).apply {
             addView(bar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(undo, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
+            addView(paste, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
             addView(register, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
             addView(expand, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
         }
@@ -280,19 +282,25 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
     private fun applyField() {
         composer?.learns = learns
         composer?.readingOnly = readingOnly
+        composer?.address = addressField
     }
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         val kind = info.inputType and InputType.TYPE_MASK_CLASS
         val digits = kind == InputType.TYPE_CLASS_NUMBER || kind == InputType.TYPE_CLASS_PHONE || kind == InputType.TYPE_CLASS_DATETIME
-        board?.reset(if (digits) KeyboardView.Page.SYMBOLS else KeyboardView.Page.LETTERS)
+        // An app can restart the same field at any time. Then the keys stay as they are.
+        if (!restarting) {
+            emojiOpen = false
+            expanded = false
+            board?.reset(if (digits) KeyboardView.Page.SYMBOLS else KeyboardView.Page.LETTERS)
+        }
         refreshBar()
     }
 
     override fun onFinishInput() {
         pending = null
-        queuedTraces.clear()
+        waiting.clear()
         rawCandidates = emptyList()
         lastUndo = null
         composer?.clear()
@@ -303,7 +311,14 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
     override fun onUpdateSelection(oldStart: Int, oldEnd: Int, newStart: Int, newEnd: Int, from: Int, to: Int) {
         super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, from, to)
         val c = composer ?: return
-        if (c.isEmpty || pending != null) return
+        if (pending != null) return
+        if (c.isEmpty) {
+            // Predictions belong to the text that was just written. They go when the cursor leaves it, or the app takes it away.
+            if (c.candidates.isEmpty()) return
+            val before = currentInputConnection?.getTextBeforeCursor(KEEP_BEFORE, 0)?.toString().orEmpty()
+            if (!c.follows(before)) { c.clear(); refreshBar() }
+            return
+        }
         when {
             from >= 0 && newStart == newEnd && newStart in from until to -> { c.focus(newStart - from); refreshBar() }
             from >= 0 && newStart == newEnd && newStart == to -> Unit
@@ -358,8 +373,8 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         val guesses = p.guesses.get()
         if (p.raw) {
             // Fields that take text as typed still accept a trace and show its candidates.
-            // Nothing is learned, and the chosen reading goes in exactly as shown.
-            rawCandidates = guesses.map { guess ->
+            // Nothing is learned, and the chosen reading goes in exactly as shown. These fields take no kana.
+            rawCandidates = Composer.asLetters(guesses).map { guess ->
                 if (p.shift) guess.text.replaceFirstChar { it.uppercaseChar() } else guess.text
             }.distinct().take(12)
         } else {
@@ -414,41 +429,35 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
     }
 
     override fun onTrace(xs: FloatArray, ys: FloatArray, count: Int, keys: KeyGeometry, shift: Boolean) {
-        val queued = QueuedTrace(xs, ys, count, keys, shift, raw, secret)
-        val engine = Engines.ready
-        if (engine == null) queuedTraces.add(queued) else trace(engine, queued)
+        if (raw && Engines.state == Engines.State.Loading) waiting.add { onTrace(xs, ys, count, keys, shift) }
+        else if (!later { onTrace(xs, ys, count, keys, shift) }) Engines.ready?.let { trace(it, xs, ys, count, keys, shift) }
     }
 
-    private fun trace(engine: Engine, input: QueuedTrace) {
+    private fun trace(engine: Engine, xs: FloatArray, ys: FloatArray, count: Int, keys: KeyGeometry, shift: Boolean) {
         act { c ->
             commitRawCandidate()
             if (!prefs.continuousTrace) c.commit()
-            val context = if (input.raw) {
-                if (input.secret) Lang.OTHER else Lang.EN
-            } else {
-                c.context()
-            }
-            val future = worker.submit(Callable {
-                engine.decode(input.xs, input.ys, input.count, input.keys, context)
-            })
-            val mine = Pending(future, input.shift, input.raw)
+            val before = if (raw) TraceContext(if (secret) Lang.OTHER else Lang.EN) else c.traceContext()
+            val mine = Pending(worker.submit(Callable { engine.decode(xs, ys, count, keys, before) }), shift, raw)
             pending = mine
             worker.execute { main.post { if (pending === mine) finishTrace() } }
         }
     }
 
     override fun onChar(c: Char) {
+        if (later { onChar(c) }) return
         if (raw || composer == null) { transaction { act {}; commitRawCandidate(); commitDirect(c.toString()) }; return }
         act {
             when {
                 c == 'ー' -> it.letter('-')
                 c.isDigit() || c in 'a'..'z' || c in 'A'..'Z' -> it.letter(c)
-                else -> { it.commit(); commit(c.toString()) }
+                else -> it.symbol(c)
             }
         }
     }
 
     override fun onText(text: String) {
+        if (later { onText(text) }) return
         transaction {
             act { it.commit() }
             commitRawCandidate()
@@ -458,12 +467,14 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
     }
 
     override fun onPunctuation(mark: Char) {
+        if (later { onPunctuation(mark) }) return
         if (raw || composer == null) {
             transaction { act {}; commitRawCandidate(); commitDirect(mark.toString()) }
         } else act { it.punctuate(mark) }
     }
 
     override fun onSpace() {
+        if (later { onSpace() }) return
         if (raw || composer == null) {
             transaction {
                 act {}
@@ -476,21 +487,27 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
     }
 
     override fun onMoveSelection(delta: Int) {
-        if (delta == 0) return
-        val moveCursor = {
-            repeat(kotlin.math.abs(delta)) {
-                sendDownUpKeyEvents(if (delta > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
-            }
-        }
+        if (delta == 0 || later { onMoveSelection(delta) }) return
         if (raw || composer == null) {
             transaction { act {}; commitRawCandidate() }
-            moveCursor()
+            moveCursor(delta)
         } else {
-            act { if (it.isEmpty) moveCursor() else it.moveFocus(delta) }
+            act { if (it.isEmpty) { it.clear(); moveCursor(delta) } else it.moveFocus(delta) }
+        }
+    }
+
+    /** Moves the cursor like the arrow keys do, but never past the text: there, an arrow key would leave the field. */
+    private fun moveCursor(delta: Int) {
+        val ic = currentInputConnection ?: return
+        val wanted = kotlin.math.abs(delta)
+        val text = if (delta > 0) ic.getTextAfterCursor(wanted, 0) else ic.getTextBeforeCursor(wanted, 0)
+        repeat(minOf(wanted, text?.length ?: wanted)) {
+            sendDownUpKeyEvents(if (delta > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
         }
     }
 
     override fun onEnter() {
+        if (later { onEnter() }) return
         var done = false
         transaction {
             act { if (!it.isEmpty) { it.commit(); done = true } }
@@ -502,6 +519,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
     }
 
     override fun onBackspace() {
+        if (later { onBackspace() }) return
         finishTrace()
         if (rawCandidates.isNotEmpty()) {
             rawCandidates = emptyList()
@@ -582,6 +600,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         undoButton?.visibility = if (lastUndo != null) View.VISIBLE else View.GONE
         // With nothing being typed, the candidates are predictions after the last commit.
         val predicting = !composing && c != null && c.candidates.isNotEmpty() && rawCandidates.isEmpty()
+        pasteButton?.visibility = if (predicting) View.VISIBLE else View.GONE
         val texts = when {
             rawCandidates.isNotEmpty() -> rawCandidates
             composing || predicting -> c!!.candidates.map { it.text }
@@ -592,6 +611,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         expandButton?.visibility = if (texts.isNotEmpty()) View.VISIBLE else View.GONE
         expandButton?.text = if (expanded) "⌃" else "⌄"
         candidatePanel?.visibility = if (expanded) View.VISIBLE else View.GONE
+        if (emojiOpen) emojiPanel?.fill()
         emojiPanel?.visibility = if (emojiOpen) View.VISIBLE else View.GONE
         emojiBottomBar?.visibility = if (emojiOpen) View.VISIBLE else View.GONE
         board?.visibility = if (expanded || emojiOpen) View.GONE else View.VISIBLE
@@ -617,7 +637,11 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         val clipboard = getSystemService(ClipboardManager::class.java)
         val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
             ?.getItemAt(0)?.coerceToText(this)?.toString()
-        if (text.isNullOrEmpty()) return
+        if (text.isNullOrEmpty()) {
+            bar?.showMessage(getString(R.string.bar_paste_empty))
+            main.postDelayed({ refreshBar() }, MESSAGE_MS)
+            return
+        }
         transaction {
             act { it.commit() }
             commitRawCandidate()
@@ -656,5 +680,8 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         startActivity(screen.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
     }
 
-    private companion object { const val KEEP_BEFORE = 24 }
+    private companion object {
+        const val KEEP_BEFORE = 24
+        const val MESSAGE_MS = 2000L
+    }
 }

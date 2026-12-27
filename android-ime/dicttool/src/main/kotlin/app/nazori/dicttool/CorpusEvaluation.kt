@@ -108,17 +108,17 @@ class CorpusEvaluation(private val data: EngineData, private val corpus: File, p
 
     private fun latin(s: String) = Regex("[A-Za-z]+").findAll(s).map { it.value.lowercase() }.toList()
 
-    private fun distance(a: String, b: String): Int {
-        var row = IntArray(b.length + 1) { it }
-        for (i in a.indices) {
-            val next = IntArray(b.length + 1).also { it[0] = i + 1 }
-            for (j in b.indices) next[j + 1] = minOf(row[j + 1] + 1, next[j] + 1, row[j] + if (a[i] == b[j]) 0 else 1)
-            row = next
+    internal companion object {
+        fun distance(a: String, b: String): Int {
+            var row = IntArray(b.length + 1) { it }
+            for (i in a.indices) {
+                val next = IntArray(b.length + 1).also { it[0] = i + 1 }
+                for (j in b.indices) next[j + 1] = minOf(row[j + 1] + 1, next[j] + 1, row[j] + if (a[i] == b[j]) 0 else 1)
+                row = next
+            }
+            return row[b.length]
         }
-        return row[b.length]
-    }
 
-    private companion object {
         /** About as many candidates as fit on the screen without scrolling. */
         const val SHOWN = 6
         val GAP = Regex("(?<![A-Za-z]) +| +(?![A-Za-z])")

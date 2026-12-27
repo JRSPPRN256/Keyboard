@@ -15,7 +15,8 @@ class ComposerTest {
     private val composer = Composer(engine, editor)
 
     private fun type(s: String) = s.forEach { if (it == ' ') composer.space() else composer.letter(it) }
-    private fun swipe(letters: String, shift: Boolean = false) = composer.trace(engine.trace(letters, composer.context()), shift)
+    private fun swipe(letters: String, shift: Boolean = false) = composer.trace(engine.trace(letters, composer.traceContext()), shift)
+    private fun pick(text: String) = composer.pick(composer.candidates.indexOfFirst { it.text == text }.also { assertTrue("$text in ${composer.candidates.map { c -> c.text }}", it >= 0) })
 
     @Test fun convertsWhileTyping() {
         type("kyouha")
@@ -96,6 +97,102 @@ class ComposerTest {
         val text = composer.candidates[other].text
         composer.pick(other)
         assertEquals(text, editor.composing)
+    }
+
+    @Test fun aPhraseTeachesTheWordsInIt() {
+        type("futta")
+        assertEquals("振った", editor.composing)
+        pick("降った")
+        composer.commit()
+        type("futtaha")
+        assertTrue(editor.composing, editor.composing.startsWith("降った"))
+    }
+
+    @Test fun learnsWhichWordsBelongTogether() {
+        type("tenkihafutta")
+        assertEquals("天気は振った", editor.composing)
+        engine.recordPair("天気", "降っ")
+        composer.clear()
+        type("tenkihafutta")
+        assertEquals("天気は降った", editor.composing)
+        composer.clear()
+        type("kyouhafutta")
+        assertEquals("elsewhere it stays", "今日は振った", editor.composing)
+    }
+
+    @Test fun writesTheReadingThatWasOffered() {
+        type("ameha")
+        composer.commit()
+        composer.trace(listOf(guess("いき", 10f), guess("ふった", 11f)))
+        // After 雨は, the same reading would become 降った. What the bar shows is what is written.
+        pick("振った")
+        composer.commit()
+        assertEquals("雨は振った", editor.committed.toString())
+        type("ameha")
+        composer.commit()
+        type("futta")
+        assertEquals("and it is remembered", "振った", editor.composing)
+    }
+
+    private fun guess(text: String, score: Float) = SwipeGuess(Lang.JA, text, score, score)
+
+    @Test fun theNextTraceCorrectsTheOneBefore() {
+        // 行き is a little closer to the trace, but の goes better with a noun.
+        val guesses = listOf(guess("いき", 10f), guess("がっこう", 10.1f))
+        composer.trace(guesses)
+        assertEquals("行き", editor.composing)
+        swipe("no")
+        assertEquals("学校の", editor.composing)
+        composer.clear()
+        // What the user picked stays.
+        composer.trace(guesses)
+        pick("行き")
+        swipe("no")
+        assertTrue(editor.composing, editor.composing.startsWith("行き"))
+    }
+
+    @Test fun tracesGoOnFromCommittedText() {
+        type("iki")
+        composer.commit()
+        assertEquals(Fixture.VERB, composer.traceContext().rid)
+        swipe("mashita")
+        assertEquals("ました", editor.composing)
+        composer.commit()
+        // Text that was written elsewhere says nothing about the last word.
+        editor.committed.append("ね")
+        assertEquals(0, composer.traceContext().rid)
+        assertFalse(composer.follows(editor.committed.toString()))
+    }
+
+    @Test fun addressesStayAsTyped() {
+        composer.address = true
+        type("kyou")
+        assertEquals("今日", editor.composing)
+        composer.symbol('@')
+        type("same")
+        composer.punctuate('.')
+        type("no")
+        assertEquals("kyou@same.no", editor.committed.toString())
+        assertTrue(composer.isEmpty)
+        composer.symbol('/')
+        swipe("kyou")
+        type("ha")
+        assertEquals("kyouha", editor.composing)
+        composer.commit()
+        assertTrue("no predictions inside an address", composer.candidates.isEmpty())
+        assertEquals("kyou@same.no/kyouha", editor.committed.toString())
+        // After a space, ordinary text goes on.
+        editor.committed.append(" ")
+        type("kyouha")
+        assertEquals("今日は", editor.composing)
+    }
+
+    @Test fun otherReadingsComeBeforeFillIns() {
+        swipe("same")
+        val kinds = composer.candidates.map { it.pick }
+        val reading = kinds.indexOfFirst { it is Pick.Retrace }
+        val fill = kinds.indexOfFirst { it is Pick.Fill }
+        assertTrue(composer.candidates.map { it.text }.toString(), reading in 0 until fill)
     }
 
     @Test fun userWordsWorkForTypingAndTracing() {
@@ -214,8 +311,10 @@ class ComposerTest {
         UserWords(f).apply { add(UserWord.of("よみ", "語")!!); add(UserWord.of("けす", "消")!!); remove(UserWord.of("けす", "消")!!) }
         assertEquals(listOf(UserWord("よみ", "語")), UserWords(f).all())
         val h = folder.newFile("history.tsv")
-        History(h).apply { record("よみ", "語"); record("よみ", "語"); save() }
+        History(h).apply { record("よみ", "語"); record("よみ", "語"); recordPair("雨", "降"); save() }
         assertEquals(2, History(h).entries()["よみ" to "語"])
+        assertEquals(setOf("雨" to "降"), History(h).pairs())
+        assertEquals(1, History(h).entries().size)
     }
 
     @Test fun changesUserWords() {

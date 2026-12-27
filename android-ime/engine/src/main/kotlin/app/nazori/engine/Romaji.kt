@@ -135,17 +135,40 @@ object Romaji {
         return out.toString()
     }
 
-    /**
-     * Letter sequences a person may trace for [reading], with runs of the same letter merged.
-     * Long vowel marks and `っ` add no letter of their own.
-     */
-    fun traceVariants(reading: String, max: Int = 8): List<String> {
+    /** The usual spelling of [reading] in letters, for places that do not take kana. */
+    fun toLetters(reading: String): String {
+        val out = StringBuilder()
+        var double = false
+        for (unit in units(reading)) {
+            val letters = if (unit == "っ") null else traceSpellings[unit]?.first()
+            if (letters == null) {
+                if (unit == "っ") double = true else out.append(unit)
+                continue
+            }
+            if (double && letters.isNotEmpty() && letters[0] !in "aiueo") out.append(if (letters.startsWith("ch")) 't' else letters[0])
+            double = false
+            out.append(letters)
+        }
+        return out.toString()
+    }
+
+    /** Splits [reading] into the kana that have a spelling of their own, such as しゃ. */
+    private fun units(reading: String): List<String> {
         val units = ArrayList<String>()
         var i = 0
         while (i < reading.length) {
             val two = if (i + 2 <= reading.length) reading.substring(i, i + 2) else null
             if (two != null && two in traceSpellings) { units.add(two); i += 2 } else { units.add(reading.substring(i, i + 1)); i++ }
         }
+        return units
+    }
+
+    /**
+     * Letter sequences a person may trace for [reading], with runs of the same letter merged.
+     * Long vowel marks and `っ` add no letter of their own.
+     */
+    fun traceVariants(reading: String, max: Int = 8): List<String> {
+        val units = units(reading)
         // One choice per kind of unit: a person writes し the same way everywhere in a word.
         val kinds = LinkedHashMap<String, List<String>>()
         for (u in units) {
