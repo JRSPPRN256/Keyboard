@@ -27,4 +27,11 @@ class KeyLayout(val name: String, vararg val rows: String) {
 /** Centres of the 26 letter keys in any unit. [unit] is the width of one key. */
 class KeyGeometry(val x: FloatArray, val y: FloatArray, val unit: Float) {
     init { require(x.size == 26 && y.size == 26 && unit > 0) }
+
+    /**
+     * Centre of the comma key below the letters, in the same unit, or NaN when there is none.
+     * A trace through it means the long vowel mark, which is that key's long-press character.
+     */
+    var longVowelX = Float.NaN
+    var longVowelY = Float.NaN
 }

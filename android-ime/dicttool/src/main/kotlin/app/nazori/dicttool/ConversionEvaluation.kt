@@ -56,14 +56,17 @@ class ConversionEvaluation(data: EngineData) {
     })
 }
 
+/** The genre files in [folder]. */
+fun genres(folder: File?): List<Genre> = folder?.listFiles().orEmpty().filter { it.extension == "tsv" && it.name != "index.tsv" }
+    .map { f -> f.useLines { Genre.parse(f.nameWithoutExtension, it) } }
+
 /**
  * Reads lines from standard input and prints how each one is converted, with the words of all genres in [genres]
  * and the user's [words].
  */
 fun tryLines(data: EngineData, genres: File?, words: List<UserWord> = emptyList()) {
     val engine = Engine(data)
-    engine.configure(words, genres?.listFiles().orEmpty().filter { it.extension == "tsv" && it.name != "index.tsv" }
-        .map { f -> f.useLines { Genre.parse(f.nameWithoutExtension, it) } })
+    engine.configure(words, genres(genres))
     generateSequence(::readLine).filter { it.isNotBlank() }.forEach { line ->
         val input = typed(line.trim())
         val c = engine.convert(input)

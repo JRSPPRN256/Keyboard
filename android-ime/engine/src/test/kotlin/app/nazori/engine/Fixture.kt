@@ -9,7 +9,10 @@ object Fixture {
     const val NUMBER = 5
     const val COUNTER = 6
     const val PREFIX = 7
-    private const val SIZE = 8
+    const val SURU = 8
+    const val DEPENDENT = 9
+    const val TIME = 10
+    private const val SIZE = 11
 
     val grammar = Grammar.build(
         SIZE, NOUN, NUMBER, 0, NOUN,
@@ -17,6 +20,10 @@ object Fixture {
             when (it) {
                 PARTICLE, AUX, COUNTER -> Grammar.FUNCTIONAL.toByte()
                 PREFIX -> Grammar.PREFIX.toByte()
+                NOUN -> Grammar.NOUN.toByte()
+                TIME -> (Grammar.NOUN or Grammar.TIME).toByte()
+                SURU -> Grammar.SURU.toByte()
+                DEPENDENT -> Grammar.DEPENDENT.toByte()
                 else -> 0
             }
         },
@@ -44,11 +51,16 @@ object Fixture {
         noun("こんな", "こんな", 3500), noun("ほん", "本", 3500), noun("こーひー", "コーヒー", 4500),
         noun("がっこう", "学校", 3800), noun("かこう", "加工", 5000), noun("しゃしん", "写真", 4000),
         noun("ついか", "追加", 4000), noun("さめ", "鮫", 5000), noun("い", "胃", 6000), noun("にわ", "庭", 5000),
+        noun("あめ", "雨", 4000), noun("あめ", "飴", 5200), noun("うで", "腕", 4500),
+        JaWord("ふっ", VERB, VERB, 3800, "振っ"), JaWord("ふっ", VERB, VERB, 4300, "降っ"),
         JaWord("は", PARTICLE, PARTICLE, 800, "は"), JaWord("の", PARTICLE, PARTICLE, 700, "の"),
         JaWord("で", PARTICLE, PARTICLE, 900, "で"), JaWord("を", PARTICLE, PARTICLE, 800, "を"),
         JaWord("に", PARTICLE, PARTICLE, 850, "に"), JaWord("と", PARTICLE, PARTICLE, 950, "と"),
         JaWord("いき", VERB, VERB, 4000, "行き"), JaWord("まし", AUX, AUX, 800, "まし"), JaWord("た", AUX, AUX, 500, "た"),
         JaWord("がつ", COUNTER, COUNTER, 1500, "月"), JaWord("お", PREFIX, PREFIX, 2000, "お"),
+        JaWord("し", SURU, SURU, 1000, "し"), JaWord("こと", DEPENDENT, DEPENDENT, 1500, "こと"), JaWord("らいしゅう", TIME, TIME, 4000, "来週"),
+        noun("ひと", "人", 3000), noun("ひと", "一", 5000), noun("たんご", "単語", 4500), noun("たんご", "端午", 5000),
+        noun("ひとり", "一人", 4000), noun("たび", "旅", 3000), noun("ひとりたび", "壱人旅", 13500), noun("はたび", "旗日", 3300),
     )
 
     val english = listOf(
@@ -68,6 +80,7 @@ object Fixture {
             LetterTrie.build(trace(japanese.filter { it.lid !in functional })),
             LetterTrie.build(trace(japanese.filter { it.lid in functional }).map { it.reversed() }),
             EnDictionary.buildTrace(english, NOUN),
+            Pairs.parse(sequenceOf("# 組", "降\tが\t雨 雪", "振\tを\t腕")),
         )
     }
 
@@ -99,8 +112,10 @@ object Fixture {
         return Triple(xs.toFloatArray(), ys.toFloatArray(), g)
     }
 
-    fun Engine.trace(letters: String, context: Lang = Lang.OTHER): List<SwipeGuess> {
+    fun Engine.trace(letters: String, context: Lang = Lang.OTHER) = trace(letters, TraceContext(context))
+
+    fun Engine.trace(letters: String, before: TraceContext): List<SwipeGuess> {
         val (x, y, g) = path(letters)
-        return decode(x, y, x.size, g, context)
+        return decode(x, y, x.size, g, before)
     }
 }

@@ -77,8 +77,16 @@ class DictionaryBuilder(private val source: File, private val extraEnglish: File
         }
         val flags = ByteArray(size)
         for (p in parts) {
-            if (attaches[p.id]) flags[p.id] = Grammar.FUNCTIONAL.toByte()
-            if (p.feature[0] == "接頭詞") flags[p.id] = Grammar.PREFIX.toByte()
+            var f = 0
+            val noun = p.feature[0] == "名詞"
+            if (attaches[p.id]) f = f or Grammar.FUNCTIONAL
+            if (p.feature[0] == "接頭詞") f = f or Grammar.PREFIX
+            if (suru[p.id] || p.feature[1] == "自立" && p.feature[6] in CAN) f = f or Grammar.SURU
+            if (follows[p.id] && !attaches[p.id] || noun && p.feature[1] == "副詞可能" && p.feature[6] in DEPENDENT) f = f or Grammar.DEPENDENT
+            if (noun && (p.feature[1] in COMPOUND || p.feature[1] == "接尾")) f = f or Grammar.NOUN
+            if (noun && (p.feature[1] == "副詞可能" || p.feature[2] in TIME)) f = f or Grammar.NOUN or Grammar.TIME
+            if (noun && p.feature[1] == "数") f = f or Grammar.NUMBER
+            flags[p.id] = f.toByte()
         }
         return Grammar.build(size, noun, idOf("名詞", "数"), idOf("記号", "一般"), english, flags) { l, r -> costs[l * size + r].toInt() }
     }
@@ -206,6 +214,11 @@ class DictionaryBuilder(private val source: File, private val extraEnglish: File
         /** 三時 comes before 3時. */
         private const val DIGITS_COST = 300
         private const val MAX_CONTENT_COST = 7000
+        /** Kinds of nouns that go together without anything between them. */
+        private val COMPOUND = setOf("一般", "サ変接続", "固有名詞", "形容動詞語幹", "ナイ形容詞語幹", "接尾可能")
+        private val TIME = setOf("助数詞", "副詞可能")
+        private val DEPENDENT = setOf("前", "場合")
+        private val CAN = setOf("できる", "出来る")
         private const val MAX_FUNCTIONAL_COST = 7000
         private const val MAX_TRACED_KANA = 12
         private const val MAX_PARTS = 3

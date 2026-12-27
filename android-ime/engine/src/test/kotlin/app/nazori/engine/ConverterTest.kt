@@ -69,6 +69,24 @@ class ConverterTest {
         assertEquals("京は学校に", engine.convert(pinned).surface)
     }
 
+    @Test fun wordsThatBelongTogetherDecideTheSpelling() {
+        assertEquals("振った", convert("futta"))
+        assertEquals("雨は降った", convert("amehafutta"))
+        assertEquals("腕を振った", convert("udewofutta"))
+        assertEquals("the word that is shown comes first", "降った", input("amehafutta").let { engine.candidates(it, engine.convert(it), 1) }.first().surface)
+        // Also with the words the other way round, but not across a symbol.
+        assertEquals("降った雨", convert("futtaame"))
+        val apart = ConverterInput(listOf(Span("ame", SpanKind.AUTO), Span("!", SpanKind.LITERAL), Span("futta", SpanKind.AUTO)))
+        assertEquals("雨!振った", engine.convert(apart).surface)
+    }
+
+    @Test fun wordsBeforeTheInputCountToo() {
+        val before = listOf(Part("雨", "あめ", Lang.JA, false), Part("は", "は", Lang.JA, true))
+        val spans = listOf(Span("futta", SpanKind.AUTO))
+        assertEquals("降った", engine.convert(ConverterInput(spans, context = Lang.JA, written = before)).surface)
+        assertEquals("振った", engine.convert(ConverterInput(spans, context = Lang.JA)).surface)
+    }
+
     @Test fun neverFailsOnOddInput() {
         for (s in listOf("xq", "nnn", "ltu", "qqqqqqqq", "a", "-", "---", "kkkk", "AbCd", "んん")) {
             val i = ConverterInput(listOf(Span(s, SpanKind.AUTO)))

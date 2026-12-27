@@ -12,6 +12,16 @@ class Prefs(context: Context) {
         get() = PunctuationStyle.entries.firstOrNull { it.name == store.getString(PUNCTUATION, null) } ?: PunctuationStyle.FULL_LATIN
         set(v) = store.edit().putString(PUNCTUATION, v.name).apply()
 
+    /** Everything since the last commit stays open to conversion, whatever is typed. */
+    var keepsAll: Boolean
+        get() = store.getBoolean(KEEPS_ALL, true)
+        set(v) = store.edit().putBoolean(KEEPS_ALL, v).apply()
+
+    /** Only matters without [keepsAll]. Successive traces stay in one conversion instead of committing between traces. */
+    var continuousTrace: Boolean
+        get() = store.getBoolean(CONTINUOUS_TRACE, true)
+        set(v) = store.edit().putBoolean(CONTINUOUS_TRACE, v).apply()
+
     var haptics: Boolean
         get() = store.getBoolean(HAPTICS, true)
         set(v) = store.edit().putBoolean(HAPTICS, v).apply()
@@ -28,6 +38,8 @@ class Prefs(context: Context) {
     companion object {
         const val PUNCTUATION = "punctuation"
         const val HAPTICS = "haptics"
+        const val KEEPS_ALL = "keepsAll"
+        const val CONTINUOUS_TRACE = "continuousTrace"
         const val KEY_HEIGHT = "keyHeight"
         const val GENRE = "genre."
     }

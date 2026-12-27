@@ -1,14 +1,15 @@
 package app.nazori.dicttool
 
+import app.nazori.engine.Candidate
 import app.nazori.engine.ConverterInput
 import app.nazori.engine.Engine
 import app.nazori.engine.EngineData
 import app.nazori.engine.KeyLayout
 import app.nazori.engine.Lang
+import app.nazori.engine.TraceContext
 import app.nazori.engine.Romaji
 import app.nazori.engine.Span
 import app.nazori.engine.SpanKind
-import app.nazori.engine.Token
 import app.nazori.engine.UserWord
 
 /**
@@ -30,7 +31,7 @@ class UserWordsEvaluation(private val data: EngineData, private val words: List<
             val usual = without.convert(input)
             val rank = rank(engine, input, w)
             // Picking it once should be enough to have it first the next time.
-            val picked = if (rank == 0) 0 else Engine(data).let { it.configure(words, emptyList()); it.record(Token(0, 0, w.surface, w.reading, Lang.JA, 0, 0)); rank(it, input, w) }
+            val picked = if (rank == 0) 0 else Engine(data).let { it.configure(words, emptyList()); it.record(Candidate(w.surface, w.reading, Lang.JA)); rank(it, input, w) }
             ranks.merge(minOf(rank, SHOWN), 1, Int::plus)
             println("${w.reading}\t${w.surface}\t${rank + 1}\t${picked + 1}\t${usual.surface}\t${usual.cost}\t${engine.convert(input).surface}")
         }
@@ -52,7 +53,7 @@ class UserWordsEvaluation(private val data: EngineData, private val words: List<
         val keys = KeyLayout.SWIPE.geometry(108f, 150f)
         val ranks = targets.withIndex().map { (i, t) ->
             val trace = SwipeSimulator(keys, 0.25f, 1000L + i).draw(t.letters)
-            engine.decode(trace.x, trace.y, trace.x.size, keys, Lang.OTHER).indexOfFirst { it.text.equals(t.text, ignoreCase = true) }
+            engine.decode(trace.x, trace.y, trace.x.size, keys, TraceContext(Lang.OTHER)).indexOfFirst { it.text.equals(t.text, ignoreCase = true) }
         }
         return listOf(1, 3, 5).joinToString(" / ") { n -> "%.1f%%".format(ranks.count { it in 0 until n } * 100.0 / ranks.size) }
     }
