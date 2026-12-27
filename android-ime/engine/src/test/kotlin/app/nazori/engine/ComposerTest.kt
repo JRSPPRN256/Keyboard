@@ -108,6 +108,14 @@ class ComposerTest {
         assertTrue(editor.composing, editor.composing.startsWith("降った"))
     }
 
+    @Test fun learnsFromTextThatTheAppTook() {
+        repeat(3) { type("kyouha"); pick("京は"); composer.leave() }
+        assertTrue(composer.isEmpty)
+        assertEquals("", editor.committed.toString())
+        type("kyou")
+        assertEquals("京", editor.composing)
+    }
+
     @Test fun learnsWhichWordsBelongTogether() {
         type("tenkihafutta")
         assertEquals("天気は振った", editor.composing)
@@ -275,6 +283,106 @@ class ComposerTest {
         assertTrue(editor.committed.isNotEmpty())
         composer.commit()
         assertEquals("今日は学校に".repeat(8), editor.committed.toString())
+    }
+
+    @Test fun keepsEverythingOpenUntilTheCommit() {
+        composer.keepsAll = true
+        repeat(8) { type("kyouhagakkouni") }
+        assertEquals("", editor.committed.toString())
+        assertEquals("今日は学校に".repeat(8), editor.composing)
+        composer.focus(0)
+        pick("京は")
+        composer.commit()
+        assertEquals("京は学校に" + "今日は学校に".repeat(7), editor.committed.toString())
+    }
+
+    @Test fun longTextCanStillBeChangedAnywhere() {
+        composer.keepsAll = true
+        type("kyouhagakkouni")
+        composer.focus(0)
+        pick("京は")
+        repeat(30) { type("kyouhagakkouni") }
+        val rest = "今日は学校に"
+        assertEquals("京は学校に" + rest.repeat(30), editor.composing)
+        repeat("gakkouni".length) { composer.backspace() }
+        assertEquals("京は学校に" + rest.repeat(29) + "今日は", editor.composing)
+        // Far before the end: choose, undo the choice, and go on typing.
+        composer.focus("京は学校に".length + rest.length * 5)
+        assertEquals("今日は", editor.active)
+        pick("京は")
+        val changed = "京は学校に" + rest.repeat(5) + "京は学校に" + rest.repeat(23) + "今日は"
+        assertEquals(changed, editor.composing)
+        type("gakkouni")
+        assertEquals(changed + "学校に", editor.composing)
+        composer.focus("京は学校に".length + rest.length * 5)
+        composer.space()
+        composer.backspace()
+        assertEquals("京は学校に" + rest.repeat(30), editor.composing)
+        composer.commit()
+        assertEquals("京は学校に" + rest.repeat(30), editor.committed.toString())
+    }
+
+    @Test fun marksStayInTheConversion() {
+        composer.keepsAll = true
+        type("kyou"); composer.punctuate(','); type("ameha"); composer.symbol('？'); composer.insert("0️⃣"); composer.insert("😊")
+        assertEquals("", editor.committed.toString())
+        assertEquals("今日，雨は？0️⃣😊", editor.composing)
+        assertEquals("the word before the marks can still be changed", "雨は", editor.active)
+        composer.backspace()
+        composer.backspace()
+        assertEquals("今日，雨は？", editor.composing)
+        assertTrue(composer.moveFocus(-1))
+        assertEquals("今日", editor.active)
+        pick("京")
+        composer.commit()
+        assertEquals("京，雨は？", editor.committed.toString())
+        assertTrue("nothing follows a mark", composer.candidates.isEmpty())
+        composer.punctuate('.')
+        assertEquals("a mark alone is written at once", "京，雨は？．", editor.committed.toString())
+        assertTrue(composer.isEmpty)
+    }
+
+    @Test fun marksFollowTheLanguageInsideAConversion() {
+        composer.keepsAll = true
+        type("hello"); composer.punctuate(','); type(" go"); composer.punctuate('.')
+        assertEquals("hello, go.", editor.composing)
+        composer.clear()
+        swipe("helo"); composer.punctuate(','); swipe("park")
+        assertEquals("hello, park", editor.composing)
+        composer.clear()
+        type("hon"); composer.punctuate('.'); type("kyouha")
+        assertEquals("本．今日は", editor.composing)
+    }
+
+    @Test fun decidesOneWordAtATimeBeforeTheLast() {
+        composer.keepsAll = true
+        type("kyouha"); composer.punctuate(','); type("gakkouni"); composer.punctuate('.')
+        composer.focus(0)
+        composer.decide(composer.candidates.indexOfFirst { it.text == "京は" })
+        assertEquals("京は，学校に．", editor.composing)
+        assertEquals("学校に", editor.active)
+        composer.decide(0)
+        assertEquals("京は，学校に．", editor.committed.toString())
+        composer.keepsAll = false
+        type("kyouhagakkouni")
+        composer.focus(0)
+        composer.decide(0)
+        assertEquals("京は，学校に．今日は学校に", editor.committed.toString())
+    }
+
+    @Test fun anEarlierTraceCanBeReadAnotherWay() {
+        composer.keepsAll = true
+        composer.trace(listOf(guess("いき", 10f), guess("がっこう", 14f)))
+        type("no")
+        composer.trace(listOf(guess("あめ", 10f), guess("うで", 14f)))
+        type("ha")
+        assertEquals("行きの雨は", editor.composing)
+        composer.focus(0)
+        composer.decide(composer.candidates.indexOfFirst { it.text == "学校" })
+        assertEquals("学校の雨は", editor.composing)
+        assertEquals("雨は", editor.active)
+        composer.decide(composer.candidates.indexOfFirst { it.text == "腕" })
+        assertEquals("学校の腕は", editor.committed.toString())
     }
 
     @Test fun focusMovesToAnotherSegment() {

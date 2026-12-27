@@ -250,6 +250,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
 
     private fun applySettings() {
         composer?.punctuation = prefs.punctuation
+        composer?.keepsAll = prefs.keepsAll
         board?.apply {
             punctuation = prefs.punctuation
             haptics = prefs.haptics
@@ -260,9 +261,8 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
 
     override fun onStartInput(info: EditorInfo, restarting: Boolean) {
         super.onStartInput(info, restarting)
-        pending = null
         if (!restarting) { rawCandidates = emptyList(); lastUndo = null }
-        composer?.clear()
+        val before = listOf(raw, secret, addressField, readingOnly)
         val type = info.inputType
         val kind = type and InputType.TYPE_MASK_CLASS
         val variation = type and InputType.TYPE_MASK_VARIATION
@@ -276,7 +276,31 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         learns = !secret && !addressField && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
         readingOnly = info.privateImeOptions == WordsActivity.READING_FIELD
         if (readingOnly) learns = false
+        // Some apps restart a field while something is being typed in it. That goes on then.
+        if (!restarting || before != listOf(raw, secret, addressField, readingOnly) || !resume(info)) leave()
         applyField()
+    }
+
+    /** After the app restarted the field: whether what is being typed is still in it. If so, that is marked as open again. */
+    private fun resume(info: EditorInfo): Boolean {
+        val c = composer ?: return true
+        val ic = currentInputConnection ?: return false
+        if (c.isEmpty) {
+            if (c.candidates.isNotEmpty() && !c.follows(ic.getTextBeforeCursor(KEEP_BEFORE, 0)?.toString().orEmpty())) c.clear()
+            return true
+        }
+        val shown = c.composing
+        val end = info.initialSelStart
+        if (end < shown.length || end != info.initialSelEnd || ic.getTextBeforeCursor(shown.length, 0)?.toString() != shown) return false
+        return ic.setComposingRegion(end - shown.length, end)
+    }
+
+    /** Stops typing. What was being typed stays with the app the way it was shown. */
+    private fun leave() {
+        // Nothing may be learned while a trace is being read.
+        pending?.guesses?.get()
+        pending = null
+        composer?.leave()
     }
 
     private fun applyField() {
@@ -299,11 +323,10 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
     }
 
     override fun onFinishInput() {
-        pending = null
+        leave()
         waiting.clear()
         rawCandidates = emptyList()
         lastUndo = null
-        composer?.clear()
         if (learns) Engines.ready?.saveHistory()
         super.onFinishInput()
     }
@@ -325,10 +348,11 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
             // The app moved the cursor or removed the text. An older report can arrive late, so look before giving up.
             else -> {
                 val shown = c.composing
-                val now = currentInputConnection?.getTextBeforeCursor(shown.length, 0)?.toString()
+                // No answer means that the app was too slow, not that the text is gone.
+                val now = currentInputConnection?.getTextBeforeCursor(shown.length, 0)?.toString() ?: return
                 if (now != shown) {
                     currentInputConnection?.finishComposingText()
-                    c.clear()
+                    c.leave()
                     refreshBar()
                 }
             }
@@ -391,7 +415,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
             commitRawCandidate(index)
             refreshBar()
         } else {
-            act { it.pick(index); it.commit() }
+            act { it.decide(index) }
         }
         }
     }
@@ -436,7 +460,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
     private fun trace(engine: Engine, xs: FloatArray, ys: FloatArray, count: Int, keys: KeyGeometry, shift: Boolean) {
         act { c ->
             commitRawCandidate()
-            if (!prefs.continuousTrace) c.commit()
+            if (!prefs.keepsAll && !prefs.continuousTrace) c.commit()
             val before = if (raw) TraceContext(if (secret) Lang.OTHER else Lang.EN) else c.traceContext()
             val mine = Pending(worker.submit(Callable { engine.decode(xs, ys, count, keys, before) }), shift, raw)
             pending = mine
@@ -458,12 +482,10 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
 
     override fun onText(text: String) {
         if (later { onText(text) }) return
-        transaction {
-            act { it.commit() }
-            commitRawCandidate()
-            commitDirect(text)
-        }
-        refreshBar()
+        if (raw || composer == null) {
+            transaction { act {}; commitRawCandidate(); commitDirect(text) }
+            refreshBar()
+        } else act { it.insert(text) }
     }
 
     override fun onPunctuation(mark: Char) {

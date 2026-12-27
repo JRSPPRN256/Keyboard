@@ -88,6 +88,10 @@ class Segment(val tokens: List<Token>) {
     val surface = tokens.joinToString("") { it.surface }
     val reading = tokens.joinToString("") { it.reading }
     val lang = tokens.firstOrNull { it.lang != Lang.OTHER }?.lang ?: Lang.OTHER
+
+    /** The same words, [by] characters further on in the input. */
+    internal fun movedBy(by: Int) =
+        Segment(tokens.map { Token(it.start + by, it.end + by, it.surface, it.reading, it.lang, it.lid, it.rid, it.parts) })
 }
 
 class Conversion(val segments: List<Segment>, val cost: Int) {
@@ -261,15 +265,17 @@ class Converter(
 
     private inline fun addLiteral(input: ConverterInput, i: Int, end: Int, add: (Node) -> Unit) {
         val s = input.text
-        if (s[i].isDigit()) {
+        // An emoji is several characters, and some start with a digit.
+        val whole = input.spanEnd[i].let { if (it - i > 1 && s[i + 1].code > 0x7f) it else i + 1 }
+        if (whole == i + 1 && s[i].isDigit()) {
             var j = i
             while (j < end && s[j].isDigit()) j++
             val t = s.substring(i, j)
             add(Node(i, j, grammar.number, grammar.number, 0, Lang.OTHER, -1, 0, 0, t, t, functional = false))
         } else {
-            val t = s.substring(i, i + 1)
+            val t = s.substring(i, whole)
             // After a space or a symbol a new sentence can start, so it connects like the edge of the text.
-            add(Node(i, i + 1, 0, 0, 0, Lang.OTHER, -1, 0, 0, t, t, functional = false, space = s[i] == ' '))
+            add(Node(i, whole, 0, 0, 0, Lang.OTHER, -1, 0, 0, t, t, functional = false, space = s[i] == ' '))
         }
     }
 

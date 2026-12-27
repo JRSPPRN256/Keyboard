@@ -56,11 +56,20 @@ class SettingsActivity : Activity() {
         }
 
         list.heading(getString(R.string.feel_title))
-        list.addView(CheckBox(this).apply {
+        // The second choice is part of the first, so it can only be changed without it.
+        val traces = CheckBox(this).apply {
             setText(R.string.continuous_trace)
             isChecked = prefs.continuousTrace
+            isEnabled = !prefs.keepsAll
             setOnCheckedChangeListener { _, on -> prefs.continuousTrace = on }
+        }
+        list.addView(CheckBox(this).apply {
+            setText(R.string.keeps_all)
+            isChecked = prefs.keepsAll
+            setOnCheckedChangeListener { _, on -> prefs.keepsAll = on; traces.isEnabled = !on }
         })
+        list.note(getString(R.string.keeps_all_note))
+        list.addView(traces)
         list.note(getString(R.string.continuous_trace_note))
         list.addView(CheckBox(this).apply {
             setText(R.string.haptics)
