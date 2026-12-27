@@ -47,6 +47,11 @@ class Engine(private val data: EngineData, private val history: History = Histor
     private var traceBonus = HashMap<String, Int>()
     private var learnedPairs = Pairs()
 
+    private var japanese = listOf(system)
+    private var englishWords = listOf(english)
+    private var japaneseTraces = listOf(traceJapanese)
+    private var englishTraces = listOf(traceEnglish)
+
     private lateinit var converter: Converter
     private lateinit var decoder: SwipeDecoder
 
@@ -96,20 +101,30 @@ class Engine(private val data: EngineData, private val history: History = Histor
             }
         }
         extra = if (extraJa.isEmpty()) null else JaDictionary(JaDictionary.build(extraJa))
+        japanese = listOfNotNull(system, extra)
         for ((k, n) in history.entries()) learn(k.first, k.second, n)
         learnedPairs = Pairs().apply { for ((first, second) in history.pairs()) add(first, second) }
 
-        val ja = listOfNotNull(system, extra)
-        val en = listOf(english) + if (extraEn.isEmpty()) emptyList() else listOf(EnDictionary(LetterTrie.build(extraEn)))
-        converter = Converter(grammar, ja, en, object : Converter.Bonus {
-            override fun japanese(dictionary: Int, entry: Int) = japaneseBonus[dictionary][entry]
+        englishWords = listOf(english) + if (extraEn.isEmpty()) emptyList() else listOf(EnDictionary(LetterTrie.build(extraEn)))
+        japaneseTraces = listOf(traceJapanese) + if (traceJa.isEmpty()) emptyList() else listOf(LetterTrie(LetterTrie.build(traceJa)))
+        englishTraces = listOf(traceEnglish) + if (traceEn.isEmpty()) emptyList() else listOf(LetterTrie(LetterTrie.build(traceEn)))
+        assemble()
+    }
+
+    /** Puts the dictionaries together with what was learned as one word. */
+    private fun assemble() {
+        val phrases = history.phrases().filter { it.lid in 0 until grammar.size && it.rid in 0 until grammar.size && Kana.encode(it.reading) != null }
+        fun cost(p: Phrase) = maxOf(0, p.cost - History.bonus(p.count))
+        val learned = if (phrases.isEmpty()) emptyList()
+            else listOf(JaDictionary(JaDictionary.build(phrases.map { JaWord(it.reading, it.lid, it.rid, cost(it), it.surface) })))
+        val traces = phrases.flatMap { p -> Romaji.traceVariants(p.reading).map { TraceWord(it, p.reading, p.lid, p.rid, cost(p)) } }
+        converter = Converter(grammar, japanese + learned, englishWords, object : Converter.Bonus {
+            // The cost of a phrase has its bonus in it.
+            override fun japanese(dictionary: Int, entry: Int) = if (dictionary < japanese.size) japaneseBonus[dictionary][entry] else 0
             override fun english(key: String) = englishBonus[key] ?: 0
-        }, listOf(learnedPairs, data.pairs))
+        }, listOf(learnedPairs, data.pairs), phrases.associate { it.reading to it.surface })
         decoder = SwipeDecoder(
-            grammar,
-            listOf(traceJapanese) + if (traceJa.isEmpty()) emptyList() else listOf(LetterTrie(LetterTrie.build(traceJa))),
-            traceFunctional,
-            listOf(traceEnglish) + if (traceEn.isEmpty()) emptyList() else listOf(LetterTrie(LetterTrie.build(traceEn))),
+            grammar, japaneseTraces + if (traces.isEmpty()) emptyList() else listOf(LetterTrie(LetterTrie.build(traces))), traceFunctional, englishTraces,
         )
     }
 
@@ -131,9 +146,10 @@ class Engine(private val data: EngineData, private val history: History = Histor
     }
 
     /** What a noun may cost to be as likely for [reading] as the result of the general dictionary. */
-    private fun usualCost(reading: String): Int = usual.getOrPut(reading) {
-        plain.convert(ConverterInput(listOf(Span(reading, SpanKind.JA)))).cost - grammar.cost(0, grammar.noun) - grammar.cost(grammar.noun, 0)
-    }
+    private fun usualCost(reading: String): Int = usual.getOrPut(reading) { usualCost(reading, grammar.noun, grammar.noun) }
+
+    private fun usualCost(reading: String, lid: Int, rid: Int): Int =
+        plain.convert(ConverterInput(listOf(Span(reading, SpanKind.JA)))).cost - grammar.cost(0, lid) - grammar.cost(rid, 0)
 
     private fun learn(reading: String, surface: String, count: Int) {
         val bonus = History.bonus(count)
@@ -144,7 +160,7 @@ class Engine(private val data: EngineData, private val history: History = Histor
         }
         // For a word of the user, one choice is enough: it also makes up for what the word costs more than the usual one.
         val registered = UserWord(reading, surface) in user
-        for ((d, dictionary) in listOfNotNull(system, extra).withIndex()) {
+        for ((d, dictionary) in japanese.withIndex()) {
             val e = entry(dictionary, reading, surface)
             if (e < 0) continue
             val all = if (registered) bonus + maxOf(0, dictionary.cost(e) - usualCost(reading)) else bonus
@@ -155,12 +171,46 @@ class Engine(private val data: EngineData, private val history: History = Histor
 
     /** Remembers the words of a choice, and prefers them from now on. */
     fun record(choice: Candidate) {
-        val words = choice.parts.filter { !it.functional && it.lang != Lang.OTHER }
-        for (w in words.ifEmpty { listOf(Part(choice.surface, choice.reading, choice.lang, false)) }) {
-            if (w.lang == Lang.OTHER || w.reading.isEmpty()) continue
+        val parts = choice.parts.ifEmpty { listOf(Part(choice.surface, choice.reading, choice.lang, false)) }
+        val phrase = recordPhrase(parts)
+        if (phrase && parts.count { !it.functional } == 1) return
+        for (w in parts) {
+            if (w.functional || w.lang == Lang.OTHER || w.reading.isEmpty()) continue
+            // ひと in ひと単語 does not mean that 人 is to be written like that everywhere.
+            if (phrase && w.surface == w.reading) continue
             history.record(w.reading, w.surface)
             learn(w.reading, w.surface, history.entries()[w.reading to w.surface] ?: 1)
         }
+    }
+
+    /** Remembers words that were chosen one by one as one word. */
+    fun recordTogether(choices: List<Candidate>) {
+        recordPhrase(choices.flatMap { c -> c.parts.ifEmpty { listOf(Part(c.surface, c.reading, c.lang, false)) } })
+    }
+
+    /**
+     * Remembers a compound as one word, or a word that is in no dictionary, unless it already comes out like that.
+     * Without this, it would be taken apart again the next time.
+     */
+    private fun recordPhrase(parts: List<Part>): Boolean {
+        val words = parts.dropLastWhile { it.functional || it.lid >= 0 && (grammar.isDependent(it.lid) || grammar.isSuru(it.lid)) }
+        if (words.isEmpty() || words.any { it.lang != Lang.JA || it.functional && !grammar.isNoun(it.lid) }) return false
+        val reading = words.joinToString("") { it.reading }
+        val surface = words.joinToString("") { it.surface }
+        if (reading.length !in PHRASE_LENGTH || Kana.encode(reading) == null) return false
+        if (words.size == 1 && japanese.any { entry(it, reading, surface) >= 0 }) {
+            // Another way to write it was learned before, and this one is wanted now.
+            if (history.phrases().any { it.reading == reading } && history.removePhrase(reading)) assemble()
+            return false
+        }
+        val known = history.phrases().any { it.reading == reading }
+        val now = converter.convert(ConverterInput(listOf(Span(reading, SpanKind.AUTO))))
+        if (!known && now.surface == surface && now.segments.size == 1) return false
+        val lid = words.first().lid.takeIf { it >= 0 } ?: grammar.noun
+        val rid = words.last().rid.takeIf { it >= 0 } ?: grammar.noun
+        history.recordPhrase(reading, surface, lid, rid, usualCost(reading, lid, rid))
+        assemble()
+        return true
     }
 
     /** Remembers that [second] was chosen after [first], or the other way round. */
@@ -188,7 +238,15 @@ class Engine(private val data: EngineData, private val history: History = Histor
     fun convert(input: ConverterInput): Conversion = converter.convert(input)
 
     fun candidates(input: ConverterInput, conversion: Conversion, segment: Int): List<Candidate> =
-        converter.candidates(input, conversion, segment)
+        conversion.segments[segment].let { candidates(input, conversion, it.start, it.end) }
+
+    fun candidates(input: ConverterInput, conversion: Conversion, start: Int, end: Int): List<Candidate> =
+        converter.candidates(input, conversion, start, end)
+
+    fun spanning(input: ConverterInput, conversion: Conversion, start: Int, end: Int, at: Int): List<Candidate> =
+        converter.spanning(input, conversion, start, end, at)
+
+    fun pieces(conversion: Conversion, range: Range): List<Range> = converter.pieces(conversion, range.start, range.end)
 
     /**
      * What a trace means, best first. [before] is the text it goes on from.
@@ -289,6 +347,9 @@ class Engine(private val data: EngineData, private val history: History = Histor
 
 
     companion object {
+        /** Kana in what is learned as one word. */
+        private val PHRASE_LENGTH = 3..20
+
         /** Guesses that are looked at in the text before them, and those that are offered. */
         private const val MAX_GUESSES = 24
         private const val SHOWN_GUESSES = 12

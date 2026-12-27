@@ -30,8 +30,8 @@ class Choice internal constructor(val text: String, internal val pick: Pick) {
 }
 
 internal sealed interface Pick {
-    /** Another way to write the active segment. */
-    class Write(val candidate: Candidate) : Pick
+    /** Another way to write [range]. */
+    class Write(val candidate: Candidate, val range: Range) : Pick
 
     /** Another reading of the trace that is piece [piece], written as [candidate]. */
     class Retrace(val piece: Int, val guess: SwipeGuess, val candidate: Candidate) : Pick
@@ -54,7 +54,7 @@ class Composer(private val engine: Engine, private val editor: Editor) {
     /** The composing state before a commit, so that one commit can be taken back. */
     class Snapshot internal constructor(
         internal val pieces: List<Piece>, internal val pins: List<Pin>,
-        internal val active: Int, internal val selected: Int,
+        internal val active: Range, internal val home: Range, internal val selected: Int,
     ) {
         val isEmpty: Boolean get() = pieces.isEmpty()
     }
@@ -83,7 +83,10 @@ class Composer(private val engine: Engine, private val editor: Editor) {
     private val pins = ArrayList<Pin>()
     private var input = ConverterInput(emptyList())
     private var conversion = Conversion(emptyList(), 0)
-    private var active = 0
+    /** The part being chosen: a segment, or what the user made of it with [resize]. */
+    private var active = NOTHING
+    /** The segment that [active] was before that. */
+    private var home = NOTHING
     private var choices: List<Choice> = emptyList()
 
     /** The end of the last text that was written from here, its last words, and the part of speech at its end. */
@@ -101,10 +104,10 @@ class Composer(private val engine: Engine, private val editor: Editor) {
 
     /** Reading of the part being chosen, as it would be registered for a new word. */
     val activeReading: String get() {
-        val s = conversion.segments.getOrNull(active) ?: return ""
-        val typed = input.text.substring(s.start, s.end).lowercase()
+        if (isEmpty) return ""
+        val typed = input.text.substring(active.start, active.end).lowercase()
         // A Japanese name that is in no dictionary is also taken for English, so that alone does not decide it.
-        if (s.lang == Lang.EN && engine.isEnglish(typed)) return typed
+        if (tokens(active).firstOrNull { it.lang != Lang.OTHER }?.lang == Lang.EN && engine.isEnglish(typed)) return typed
         return Romaji.toKana(typed).takeIf { it.all(Kana::isKana) } ?: typed
     }
 
@@ -186,7 +189,8 @@ class Composer(private val engine: Engine, private val editor: Editor) {
 
     /** Adds the best of [guesses], which come from [Engine.decode]. [shift] capitalises an English word. */
     fun trace(guesses: List<SwipeGuess>, shift: Boolean = false) {
-        choices = emptyList()
+        // A trace that means nothing here changes nothing.
+        if (isEmpty) choices = emptyList()
         if (readingOnly) {
             pieces.add(piece(guesses.firstOrNull { it.lang == Lang.JA } ?: return, guesses.filter { it.lang == Lang.JA }, false))
             update()
@@ -287,7 +291,7 @@ class Composer(private val engine: Engine, private val editor: Editor) {
         val chosen = selected >= 0
         if (chosen) {
             // First undo the choice.
-            pins.removeAll { it.start < activeEnd() && it.end > activeStart() }
+            pins.removeAll(active::touches)
         } else if (last.kind == SpanKind.AUTO && last.text.length > 1) {
             last.text = last.text.dropLast(1)
         } else {
@@ -302,6 +306,15 @@ class Composer(private val engine: Engine, private val editor: Editor) {
         val chosen = pins.filter { it.end <= end }
         if (!learns || chosen.isEmpty()) return
         for (p in chosen) engine.record(p.choice)
+        // Words of one segment that were chosen one by one still belong together.
+        var row = emptyList<Pin>()
+        fun together() { if (row.size > 1) engine.recordTogether(row.map { it.choice }) }
+        for (p in chosen.sortedBy { it.start }) {
+            val last = row.lastOrNull()
+            if (last != null && last.end == p.start && (p.end <= last.segment.end || last.start >= p.segment.start)) row = row + p
+            else { together(); row = listOf(p) }
+        }
+        together()
         var first: Part? = null
         var firstChosen = false
         fun next(p: Part, isChosen: Boolean) {
@@ -357,26 +370,47 @@ class Composer(private val engine: Engine, private val editor: Editor) {
     fun clear() {
         pieces.clear(); pins.clear()
         input = ConverterInput(emptyList()); conversion = Conversion(emptyList(), 0)
-        choices = emptyList(); selected = -1; active = 0
+        choices = emptyList(); selected = -1; activate(NOTHING)
     }
 
     fun pick(index: Int) = select(index)
 
     /** Takes choice [index] for good. While words after it are open, the next one is up. After the last word, everything is committed. */
     fun decide(index: Int) {
-        val more = keepsAll && choices.getOrNull(index)?.isFill == false && conversion.segments.drop(active + 1).any { !it.isMark }
+        val isFill = choices.getOrNull(index)?.isFill
         select(index)
-        if (more) moveFocus(1) else commit()
+        val next = if (keepsAll && isFill == false) after() else null
+        if (next == null) commit() else { activate(next); reopen() }
     }
 
     /** A space, a symbol or an emoji: there is nothing to choose. */
     private val Segment.isMark: Boolean get() = tokens.all { it.lang == Lang.OTHER && it.rid == 0 }
 
+    private fun activate(range: Range) { active = range; home = range }
+
+    /** Offers choices for a part that has become the active one. */
+    private fun reopen() { selected = -1; refreshChoices(); show() }
+
+    private val Segment.range: Range get() = Range(start, end)
+
     /** The segment with character [at] of the input. */
-    private fun segmentAt(at: Int): Int = conversion.segments.indexOfFirst { it.start <= at && at < it.end }.coerceAtLeast(0)
+    private fun segmentAt(at: Int): Range = (conversion.segments.firstOrNull { it.end > at } ?: conversion.segments.last()).range
+
+    private fun tokens(range: Range): List<Token> = conversion.tokens.filter { it.start >= range.start && it.end <= range.end }
+
+    /** Whether [range] starts and ends where words do. */
+    private fun isWhole(range: Range): Boolean =
+        conversion.tokens.any { it.start == range.start } && conversion.tokens.any { it.end == range.end }
+
+    /** What can be chosen after the active part: the rest of its segment, or the next one. */
+    private fun after(): Range? =
+        conversion.segments.firstOrNull { it.end > active.end && !it.isMark }?.let { Range(maxOf(it.start, active.end), it.end) }
+
+    private fun before(): Range? =
+        conversion.segments.lastOrNull { it.start < active.start && !it.isMark }?.let { Range(it.start, minOf(it.end, active.start)) }
 
     fun snapshot(): Snapshot = Snapshot(
-        pieces.map { Piece(it.text, it.kind, it.guesses, it.shift) }, pins.toList(), active, selected,
+        pieces.map { Piece(it.text, it.kind, it.guesses, it.shift) }, pins.toList(), active, home, selected,
     )
 
     fun restore(snapshot: Snapshot) {
@@ -390,57 +424,85 @@ class Composer(private val engine: Engine, private val editor: Editor) {
             return
         }
         convert()
-        active = snapshot.active.coerceIn(0, conversion.segments.lastIndex)
-        selected = snapshot.selected
+        if (isWhole(snapshot.active) && isWhole(snapshot.home)) {
+            active = snapshot.active
+            home = snapshot.home
+            selected = snapshot.selected
+        } else {
+            // What was learned since has put other words there.
+            activate(segmentAt(snapshot.active.start))
+            selected = -1
+        }
         refreshChoices()
         show()
     }
 
-    /** Moves the choice to the segment at character [offset] of the composed text. */
+    /**
+     * Moves the choice to the segment at character [offset] of the composed text.
+     * In a segment that is up already, it moves to the word there.
+     */
     fun focus(offset: Int) {
+        if (isEmpty) return
         var at = 0
-        for ((i, s) in conversion.segments.withIndex()) {
-            at += s.surface.length
-            if (offset < at || i == conversion.segments.lastIndex) {
-                if (i != active) { active = i; selected = -1; refreshChoices(); show() }
-                return
-            }
-        }
+        val token = conversion.tokens.firstOrNull { at += it.surface.length; offset < at } ?: conversion.tokens.last()
+        val segment = segmentAt(token.start)
+        val next = if (active != segment) segment else pieces(segment).firstOrNull { token.start < it.end } ?: segment
+        if (next == active) return
+        activate(next)
+        reopen()
     }
+
+    private fun pieces(range: Range): List<Range> = if (readingOnly) listOf(range) else engine.pieces(conversion, range)
 
     /** Moves the segment being chosen left or right. Returns false at either end. */
     fun moveFocus(delta: Int): Boolean {
-        if (delta == 0 || conversion.segments.isEmpty()) return false
-        var next = active
-        repeat(kotlin.math.abs(delta)) {
-            var candidate = next + if (delta > 0) 1 else -1
-            while (candidate in conversion.segments.indices && conversion.segments[candidate].isMark) {
-                candidate += if (delta > 0) 1 else -1
-            }
-            if (candidate !in conversion.segments.indices) return next != active
-            next = candidate
-        }
-        if (next == active) return false
-        active = next
-        selected = -1
-        refreshChoices()
-        show()
+        if (delta == 0 || isEmpty) return false
+        val from = active
+        repeat(kotlin.math.abs(delta)) { (if (delta > 0) after() else before())?.let(::activate) }
+        if (active == from) return false
+        reopen()
         return true
     }
 
-    private fun activeStart() = conversion.segments.getOrNull(active)?.start ?: 0
-    private fun activeEnd() = conversion.segments.getOrNull(active)?.end ?: 0
+    /** What [resize] goes through: the segment, wider and wider parts around it, and the words in it. */
+    private fun sizes(): List<Range> {
+        val segments = conversion.segments
+        val at = segments.indexOfFirst { it.end > home.start }
+        if (readingOnly || at < 0) return listOf(home)
+        val first = (at - 1 downTo maxOf(0, at - WIDER)).takeWhile { !segments[it].isMark }.map { Range(segments[it].start, home.end) }
+        val start = first.lastOrNull()?.start ?: home.start
+        val last = segments.drop(at + 1).takeWhile { !it.isMark }.take(1).map { Range(start, it.end) }
+        return (listOf(home) + first + last + pieces(home).reversed()).distinct()
+    }
+
+    /** Whether [resize] has anything to do. */
+    val isResizable: Boolean get() = !isEmpty && sizes().size > 1
+
+    /** Takes one more segment into the part being chosen. When there are no more, goes on with the single words, and then from the start. */
+    fun resize() {
+        if (isEmpty) return
+        if (selected >= 0) {
+            // A choice holds its words together. Without it, they can be taken apart again.
+            pins.removeAll(active::touches)
+            val start = active.start
+            convert()
+            activate(segmentAt(start))
+        }
+        val sizes = sizes()
+        active = sizes[(sizes.indexOf(active) + 1) % sizes.size]
+        reopen()
+    }
 
     private fun select(index: Int) {
         val choice = choices.getOrNull(index) ?: return
         when (val p = choice.pick) {
             is Pick.Write -> {
-                val start = activeStart()
-                val end = activeEnd()
-                pins.removeAll { it.start < end && it.end > start }
-                pins.add(Pin(start, end, p.candidate))
+                val segment = pins.find { it.start == p.range.start && it.end == p.range.end }?.segment
+                    ?: segmentAt(p.range.start).takeIf { it.end >= p.range.end } ?: p.range
+                pins.removeAll { active.touches(it) || p.range.touches(it) }
+                pins.add(Pin(p.range.start, p.range.end, p.candidate, segment))
                 convert()
-                active = segmentAt(start)
+                active = p.range
                 selected = index
                 show()
             }
@@ -454,12 +516,11 @@ class Composer(private val engine: Engine, private val editor: Editor) {
             }
             is Pick.Fill -> {
                 if (isEmpty) return
-                val segment = conversion.segments.getOrNull(active) ?: return
-                val prefix = conversion.segments.take(active).joinToString("") { it.surface }
+                val prefix = conversion.tokens.takeWhile { it.end <= active.start }.joinToString("") { it.surface }
                 val joiner = if (p.candidate.lang == Lang.EN) " " else ""
                 val text = prefix + p.candidate.surface + joiner + p.prediction.surface
-                pins.removeAll { it.start < segment.end && it.end > segment.start }
-                pins.add(Pin(segment.start, segment.end, p.candidate))
+                pins.removeAll(active::touches)
+                pins.add(Pin(active.start, active.end, p.candidate))
                 convert()
                 learn()
                 val parts = input.written + parts(conversion.segments) + p.prediction.part
@@ -475,13 +536,13 @@ class Composer(private val engine: Engine, private val editor: Editor) {
                 val changed = piece(p.guess, old.guesses, old.shift)
                 pieces[p.piece] = changed
                 val moved = changed.text.length - old.text.length
-                val others = pins.filter { it.end <= start } + pins.filter { it.start >= end }.map { Pin(it.start + moved, it.end + moved, it.choice) }
+                val others = pins.filter { it.end <= start } + pins.filter { it.start >= end }.map { it.movedBy(moved) }
                 pins.clear()
                 pins.addAll(others)
                 // What was offered is what gets written, also when the text around it would make another word more likely.
                 pins.add(Pin(start, start + changed.text.length, p.candidate))
                 update(atEnd = false)
-                if (p.piece < pieces.lastIndex) { active = segmentAt(start); refreshChoices(); show() }
+                if (p.piece < pieces.lastIndex) { activate(segmentAt(start)); reopen() }
             }
         }
     }
@@ -526,11 +587,8 @@ class Composer(private val engine: Engine, private val editor: Editor) {
         }
         if (atEnd) convertEnd() else convert()
         if (!keepsAll) commitOldest()
-        active = conversion.segments.lastIndex
-        while (active > 0 && conversion.segments[active].isMark) active--
-        selected = -1
-        refreshChoices()
-        show()
+        activate((conversion.segments.lastOrNull { !it.isMark } ?: conversion.segments.first()).range)
+        reopen()
     }
 
     /** Keeps the text being typed short by committing whole pieces from the front. */
@@ -558,7 +616,7 @@ class Composer(private val engine: Engine, private val editor: Editor) {
         }
         learn(cut)
         val parts = input.written + parts(conversion.segments.filter { it.end <= cut })
-        val moved = pins.filter { it.start >= cut }.map { Pin(it.start - cut, it.end - cut, it.choice) }
+        val moved = pins.filter { it.start >= cut }.map { it.movedBy(-cut) }
         pins.clear(); pins.addAll(moved)
         wrote(text, rid, parts)
         editor.commit(text)
@@ -566,32 +624,47 @@ class Composer(private val engine: Engine, private val editor: Editor) {
     }
 
     private fun refreshChoices() {
-        val segment = conversion.segments.getOrNull(active)
-        if (segment == null) { choices = emptyList(); return }
-        val ways = if (readingOnly) listOf(kana(), letters()) else engine.candidates(input, conversion, active)
-        val writes = ways.map { Choice(it.surface, Pick.Write(it)) }
-        val traced = traceIn(segment)
+        if (isEmpty) { choices = emptyList(); return }
+        val ways = if (readingOnly) listOf(kana(), letters()) else engine.candidates(input, conversion, active.start, active.end)
+        val writes = ways.map { Choice(it.surface, Pick.Write(it, active)) }
+        val traced = traceIn(active)
         val retraces = if (traced < 0) emptyList() else pieces[traced].let { t ->
+            val start = pieces.take(traced).sumOf { it.text.length }
+            // The words around the trace are shown with it, as in all the other choices.
+            val before = tokens(Range(active.start, start)).joinToString("") { it.surface }
+            val after = tokens(Range(start + t.text.length, active.end)).joinToString("") { it.surface }
             t.guesses.filter { !it.text.equals(t.text, ignoreCase = true) }
-                .take(MAX_RETRACES).map { g -> preview(g, t.shift).let { Choice(it.surface, Pick.Retrace(traced, g, it)) } }
+                .take(MAX_RETRACES).map { g -> preview(g, t.shift).let { Choice(before + it.surface + after, Pick.Retrace(traced, g, it)) } }
         }
         // Right after a trace, a wrong word is more likely than a wrong spelling of the right word, so other readings
         // come first. Fill-in predictions (current word + what may follow) sit after the leading candidates,
         // marked with ▸ so they are not mistaken for conversions of what was typed.
         val seen = HashSet<String>()
-        choices = (writes.take(LEADING_WRITES) + retraces.take(LEADING_RETRACES) + fills(segment, ways) +
-            retraces.drop(LEADING_RETRACES) + writes.drop(LEADING_WRITES))
+        // Several words have more ways to be written.
+        val leading = if (pieces(active).size > 1) LEADING_WRITES * 2 else LEADING_WRITES
+        choices = (writes.take(leading) + retraces.take(LEADING_RETRACES) + spanning() + fills(ways) +
+            retraces.drop(LEADING_RETRACES) + writes.drop(leading))
             .filter { seen.add(it.text) }
     }
 
-    /** The last trace that [segment] has a part of, or -1. */
-    private fun traceIn(segment: Segment): Int {
+    /** Words that go over the edge between the active segment and the one before it. */
+    private fun spanning(): List<Choice> {
+        if (readingOnly || active != home) return emptyList()
+        val before = before()?.takeIf { it.end == active.start } ?: return emptyList()
+        // What the user chose is not taken apart.
+        val whole = Range(before.start, active.end)
+        if (pins.any(whole::touches)) return emptyList()
+        return engine.spanning(input, conversion, whole.start, whole.end, active.start).map { Choice(it.surface, Pick.Write(it, whole)) }
+    }
+
+    /** The last trace in [range], or -1. When only a part of a trace is being chosen, the trace itself is right. */
+    private fun traceIn(range: Range): Int {
         var found = -1
         var at = 0
         for ((i, p) in pieces.withIndex()) {
-            if (at >= segment.end) break
+            val start = at
             at += p.text.length
-            if (at > segment.start && p.guesses.isNotEmpty()) found = i
+            if (start >= range.start && at <= range.end && p.guesses.isNotEmpty()) found = i
         }
         return found
     }
@@ -600,12 +673,12 @@ class Composer(private val engine: Engine, private val editor: Editor) {
      * Predictions that fill in what follows the word being typed, based on its best candidate.
      * Only for the last segment, which is where typing continues.
      */
-    private fun fills(segment: Segment, ways: List<Candidate>): List<Choice> {
-        if (readingOnly || active != conversion.segments.lastIndex || inAddress()) return emptyList()
+    private fun fills(ways: List<Candidate>): List<Choice> {
+        if (readingOnly || active.end != input.text.length || inAddress()) return emptyList()
         val base = ways.firstOrNull() ?: return emptyList()
         if (base.surface.isBlank() || base.lang == Lang.OTHER) return emptyList()
         val rid = if (base.rid > 0) base.rid
-            else segment.tokens.lastOrNull { it.lang != Lang.OTHER }?.rid ?: return emptyList()
+            else tokens(active).lastOrNull { it.lang != Lang.OTHER }?.rid ?: return emptyList()
         val joiner = if (base.lang == Lang.EN) " " else ""
         return engine.predict(rid, base.lang, MAX_FILLS)
             .filter { it.surface.isNotBlank() }
@@ -622,13 +695,14 @@ class Composer(private val engine: Engine, private val editor: Editor) {
     }
 
     private fun show() {
-        var from = 0
-        for (i in 0 until active) from += conversion.segments[i].surface.length
-        val to = from + (conversion.segments.getOrNull(active)?.surface?.length ?: 0)
-        editor.compose(composing, from, to)
+        val from = conversion.tokens.takeWhile { it.end <= active.start }.sumOf { it.surface.length }
+        editor.compose(composing, from, from + tokens(active).sumOf { it.surface.length })
     }
 
     companion object {
+        private val NOTHING = Range(0, 0)
+        /** How many segments [resize] adds before the one being chosen. */
+        private const val WIDER = 3
         private const val MAX_INPUT = 60
         private const val KEEP_INPUT = 30
         /** In text longer than [LONG], only about the last [OPEN] characters are converted again after a key. */

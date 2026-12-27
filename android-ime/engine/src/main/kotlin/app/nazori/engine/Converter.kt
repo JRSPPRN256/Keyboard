@@ -21,8 +21,10 @@ enum class SpanKind {
 
 class Span(val text: String, val kind: SpanKind)
 
-/** A surface the user chose for the characters [start, end) of the input. */
-class Pin(val start: Int, val end: Int, val choice: Candidate)
+/** A surface the user chose for the characters [start, end) of the input. [segment] is where it was chosen: these characters, or more. */
+class Pin(val start: Int, val end: Int, val choice: Candidate, val segment: Range = Range(start, end)) {
+    internal fun movedBy(by: Int) = Pin(start + by, end + by, choice, Range(segment.start + by, segment.end + by))
+}
 
 class ConverterInput(
     val spans: List<Span>, val pins: List<Pin> = emptyList(), val context: Lang = Lang.OTHER,
@@ -49,6 +51,10 @@ class ConverterInput(
         for (p in pins) { walls[p.start] = true; walls[p.end] = true; pinAt[p.start] = p }
     }
 
+    /** Whether character [i] and the one before it were traced in one go. */
+    internal fun isInsideTrace(i: Int): Boolean =
+        i > 0 && i < text.length && kinds[i] == SpanKind.JA && kinds[i - 1] == SpanKind.JA && spanEnd[i - 1] > i
+
     /** The input with [more] at its end. */
     internal operator fun plus(more: Span) = ConverterInput(spans + more, pins, context, leftRid, written)
 
@@ -65,7 +71,7 @@ class ConverterInput(
             if (at >= start) rest.add(s) else if (at + s.text.length > start) rest.add(Span(s.text.substring(start - at), s.kind))
             at += s.text.length
         }
-        return ConverterInput(rest, pins.filter { it.start >= start }.map { Pin(it.start - start, it.end - start, it.choice) }, context, leftRid, written)
+        return ConverterInput(rest, pins.filter { it.start >= start }.map { it.movedBy(-start) }, context, leftRid, written)
     }
 }
 
@@ -79,9 +85,17 @@ class Token(
     val rid: Int,
     /** The words it is made of. There is more than one when the user chose a whole phrase. */
     val parts: List<Part> = emptyList(),
-)
+    val functional: Boolean = false,
+) {
+    internal fun movedBy(by: Int) = Token(start + by, end + by, surface, reading, lang, lid, rid, parts, functional)
+}
 
-/** A phrase: one content word and the particles after it. Candidates are offered per segment. */
+/** The characters [start, end) of the input. */
+data class Range(val start: Int, val end: Int) {
+    internal fun touches(p: Pin) = p.start < end && p.end > start
+}
+
+/** What is converted at once: a word with the particles after it, a compound, or a whole trace. */
 class Segment(val tokens: List<Token>) {
     val start = tokens.first().start
     val end = tokens.last().end
@@ -90,16 +104,20 @@ class Segment(val tokens: List<Token>) {
     val lang = tokens.firstOrNull { it.lang != Lang.OTHER }?.lang ?: Lang.OTHER
 
     /** The same words, [by] characters further on in the input. */
-    internal fun movedBy(by: Int) =
-        Segment(tokens.map { Token(it.start + by, it.end + by, it.surface, it.reading, it.lang, it.lid, it.rid, it.parts) })
+    internal fun movedBy(by: Int) = Segment(tokens.map { it.movedBy(by) })
 }
 
 class Conversion(val segments: List<Segment>, val cost: Int) {
     val surface: String = segments.joinToString("") { it.surface }
+    val tokens: List<Token> by lazy(LazyThreadSafetyMode.NONE) { segments.flatMap { it.tokens } }
 }
 
 /** One word inside a candidate or a committed text. [functional] is true for particles and endings. */
-class Part(val surface: String, val reading: String, val lang: Lang, val functional: Boolean)
+class Part(
+    val surface: String, val reading: String, val lang: Lang, val functional: Boolean,
+    /** Part of speech on the left and on the right, or -1 when it is not known. */
+    val lid: Int = -1, val rid: Int = -1,
+)
 
 /**
  * [lid] and [rid] are the parts of speech at its edges, or -1 for a plain noun.
@@ -154,6 +172,8 @@ class Converter(
     private val bonus: Bonus = Bonus.NONE,
     /** Pairs of words, the ones that count more first. */
     private val pairs: List<Pairs> = emptyList(),
+    /** What the user has chosen as one word, by reading. Its words stay together, also when they come out one by one. */
+    private val together: Map<String, String> = emptyMap(),
     private val weights: ConverterWeights = ConverterWeights(),
 ) {
     /** Lower cost for words that the user or the chosen genres prefer. */
@@ -184,8 +204,8 @@ class Converter(
         var context = lang
         fun surface(c: Converter): String = fixedSurface ?: c.japanese[dictionary].surface(readingId, entry)
         fun reading(c: Converter): String = fixedReading ?: c.japanese[dictionary].reading(readingId)
-        fun parts(c: Converter): List<Part> = chosen.ifEmpty { listOf(Part(surface(c), reading(c), lang, functional)) }
-        fun token(c: Converter) = Token(start, end, surface(c), reading(c), lang, lid, rid, parts(c))
+        fun parts(c: Converter): List<Part> = chosen.ifEmpty { listOf(Part(surface(c), reading(c), lang, functional, lid, rid)) }
+        fun token(c: Converter) = Token(start, end, surface(c), reading(c), lang, lid, rid, parts(c), functional)
         /** Whether another word of the dictionary can take its place. */
         val open get() = dictionary >= 0 && !functional
     }
@@ -376,7 +396,7 @@ class Converter(
         while (at != null && at.end > 0) { path.add(at); at = at.previous }
         path.reverse()
         val pairs = pair(input, path)
-        return Conversion(segments(path), end.total - pairs * weights.paired)
+        return Conversion(segments(input, path.map { it.token(this) }), end.total - pairs * weights.paired)
     }
 
     /** A word on the path or before it. [node] is its place on the path, or -1 when it cannot be changed. */
@@ -461,70 +481,179 @@ class Converter(
         return out
     }
 
-    private fun segments(path: Collection<Node>): List<Segment> {
-        val out = ArrayList<Segment>()
-        var tokens = ArrayList<Token>()
-        var last: Node? = null
-        for (n in path) {
-            val p = last
-            val joins = p != null && !p.space && !n.space &&
-                (n.functional && (p.lang != Lang.OTHER || p.rid == grammar.number) ||
-                    p.lang == Lang.JA && n.lang == Lang.JA && grammar.isPrefix(p.rid))
-            if (!joins && tokens.isNotEmpty()) { out.add(Segment(tokens)); tokens = ArrayList() }
-            tokens.add(n.token(this))
-            last = n
+    /** Puts together what is converted at once. */
+    private fun segments(input: ConverterInput, tokens: List<Token>): List<Segment> {
+        val learned = insideLearned(tokens)
+        return group(tokens) { p, n, words ->
+            belongs(p, n) || input.pins.none { it.start == n.start || it.end == n.start } &&
+                (depends(p, n) || compound(p, n, words) || input.isInsideTrace(n.start) || n.start in learned)
         }
-        if (tokens.isNotEmpty()) out.add(Segment(tokens))
+    }
+
+    /** Where words start that go on what the user has chosen as one word. */
+    private fun insideLearned(tokens: List<Token>): Set<Int> {
+        if (together.isEmpty()) return emptySet()
+        val out = HashSet<Int>()
+        for (i in tokens.indices) {
+            var reading = tokens[i].reading
+            var surface = tokens[i].surface
+            for (j in i + 1 until minOf(tokens.size, i + MAX_TOGETHER)) {
+                reading += tokens[j].reading
+                surface += tokens[j].surface
+                if (together[reading] == surface) for (k in i + 1..j) out.add(tokens[k].start)
+            }
+        }
         return out
     }
+
+    /** The parts of a segment that have a word of their own to choose. */
+    private fun pieces(tokens: List<Token>): List<List<Token>> = group(tokens) { p, n, _ -> belongs(p, n) || depends(p, n) }.map { it.tokens }
+
+    /** [joins] gets two neighbours, and how many words with a meaning of their own there are up to the first. */
+    private inline fun group(tokens: List<Token>, joins: (Token, Token, Int) -> Boolean): List<Segment> {
+        val out = ArrayList<Segment>()
+        var now = ArrayList<Token>()
+        var words = 0
+        for (n in tokens) {
+            if (now.isNotEmpty() && !joins(now.last(), n, words)) { out.add(Segment(now)); now = ArrayList(); words = 0 }
+            now.add(n)
+            if (!n.functional) words++
+        }
+        if (now.isNotEmpty()) out.add(Segment(now))
+        return out
+    }
+
+    /** Whether [n] is an ending of [p], or [p] a prefix of [n]. */
+    private fun belongs(p: Token, n: Token): Boolean =
+        n.functional && (p.lang != Lang.OTHER || p.rid == grammar.number) || p.lang == Lang.JA && n.lang == Lang.JA && grammar.isPrefix(p.rid)
+
+    /** Whether [n] is no ending, but says little without [p] before it. */
+    private fun depends(p: Token, n: Token): Boolean {
+        if (p.lang == Lang.OTHER || n.lang != Lang.JA) return false
+        // 見えるように and 鉛のように are one, 更新の and たびに are two.
+        if (grammar.isDependent(n.lid)) return !p.functional || p.surface !in ADNOMINAL || n.reading.startsWith("よう")
+        // 確認 and する are one, 気が and する are two. として is one again.
+        return grammar.isSuru(n.lid) && (!p.functional || grammar.isNoun(p.rid) || p.surface == "と")
+    }
+
+    /** Whether two nouns make up one, as 予備 and 部品 do. */
+    private fun compound(p: Token, n: Token, words: Int): Boolean =
+        words < MAX_NOUNS && p.lang == Lang.JA && n.lang == Lang.JA && grammar.compounds(p.rid, n.lid)
 
     private class Partial(val node: Node, val costAfter: Int, val next: Partial?) {
         val estimate = node.total.toLong() + costAfter
     }
 
-    /** Other ways to write segment [index], best first. The words around it stay as they are. */
-    fun candidates(input: ConverterInput, conversion: Conversion, index: Int, max: Int = 40): List<Candidate> {
-        val segment = conversion.segments[index]
-        // The current choice for this segment must not block the others.
-        val open = ConverterInput(input.spans, input.pins.filter { it.end <= segment.start || it.start >= segment.end }, input.context, input.leftRid, input.written)
-        val before = conversion.segments.getOrNull(index - 1)?.tokens?.last()
-        var context = input.context
-        for (s in conversion.segments.subList(0, index)) if (s.lang != Lang.OTHER) context = s.lang
-        val left = boundary(segment.start, context, before?.rid ?: input.leftRid)
-        val lattice = build(open, segment.start, segment.end, left, CANDIDATE_ENTRIES)
-        val after = conversion.segments.getOrNull(index + 1)?.tokens?.first()
-        val right = boundary(segment.end, Lang.OTHER, after?.lid ?: 0)
+    /** A way to write a part of the input, with the words it is made of. */
+    private class Way(val nodes: List<Node>, val candidate: Candidate) {
+        fun crosses(at: Int) = nodes.any { it.start < at && at < it.end }
+    }
 
-        val out = LinkedHashMap<String, Candidate>()
-        val queue = PriorityQueue<Partial>(compareBy { it.estimate })
-        for (p in lattice.endingAt(segment.end)) queue.add(Partial(p, link(p, right), null))
-        val best = queue.peek()?.estimate ?: 0
-        var steps = 0
-        while (queue.isNotEmpty() && out.size < max && steps++ < MAX_STEPS) {
-            val h = queue.poll()
-            if (h.node.start == segment.start) {
-                val nodes = generateSequence(h) { it.next }.map { it.node }.toList()
-                if (h.estimate > best + limit(nodes)) continue
-                val surface = nodes.joinToString("") { it.surface(this) }
-                if (surface !in out) {
-                    val lang = nodes.firstOrNull { it.lang != Lang.OTHER }?.lang ?: Lang.OTHER
-                    out[surface] = Candidate(
-                        surface, nodes.joinToString("") { it.reading(this) }, lang, nodes.first().lid, nodes.last().rid,
-                        nodes.flatMap { it.parts(this) },
-                    )
-                }
-                continue
+    /** What is around a part of the input when other ways to write it are looked for. */
+    private inner class Around(input: ConverterInput, conversion: Conversion, val start: Int, val end: Int) {
+        // The current choice for this part must not block the others.
+        val input = ConverterInput(input.spans, input.pins.filter { it.end <= start || it.start >= end }, input.context, input.leftRid, input.written)
+        val tokens = conversion.tokens.filter { it.start >= start && it.end <= end }
+        val left: Node
+        val right: Node
+
+        init {
+            val before = conversion.tokens.lastOrNull { it.end <= start }
+            val context = conversion.tokens.lastOrNull { it.end <= start && it.lang != Lang.OTHER }?.lang ?: input.context
+            left = boundary(start, context, before?.rid ?: input.leftRid)
+            right = boundary(end, Lang.OTHER, conversion.tokens.firstOrNull { it.start >= end }?.lid ?: 0)
+        }
+
+        /** The best [max] ways to write it, or those in which one word goes over [across]. None costs [most] more than the best of all. */
+        fun ways(max: Int, across: Int = -1, most: Int = maxOf(weights.inflected, weights.patchwork)): List<Way> {
+            val lattice = build(input, start, end, left, if (across < 0) CANDIDATE_ENTRIES else CONVERT_ENTRIES)
+            val out = LinkedHashMap<String, Way>()
+            val queue = PriorityQueue<Partial>(compareBy { it.estimate })
+            var best = Long.MAX_VALUE
+            for (p in lattice.endingAt(end)) {
+                val whole = Partial(p, link(p, right), null)
+                best = minOf(best, whole.estimate)
+                if (p.start != across) queue.add(whole)
             }
-            for (p in lattice.endingAt(h.node.start)) {
-                val longer = Partial(p, h.costAfter + h.node.cost + link(p, h.node), h)
-                // Everything longer than one word has a limit, so there is no need to follow it further than that.
-                if (longer.estimate <= best + maxOf(weights.inflected, weights.patchwork)) queue.add(longer)
+            var step = 0
+            while (queue.isNotEmpty() && out.size < max && step++ < MAX_STEPS) {
+                val h = queue.poll()
+                if (h.node.start == start) {
+                    val nodes = generateSequence(h) { it.next }.map { it.node }.toList()
+                    if (h.estimate > best + limit(nodes) || across >= 0 && nodes.any { it.unknown }) continue
+                    val surface = nodes.joinToString("") { it.surface(this@Converter) }
+                    if (surface !in out) out[surface] = Way(nodes, candidate(nodes.map { it.token(this@Converter) }))
+                    continue
+                }
+                for (p in lattice.endingAt(h.node.start)) {
+                    if (p.start == across) continue
+                    val longer = Partial(p, h.costAfter + h.node.cost + link(p, h.node), h)
+                    // Everything longer than one word has a limit, so there is no need to follow it further than that.
+                    if (longer.estimate <= best + most) queue.add(longer)
+                }
+            }
+            return out.values.toList()
+        }
+    }
+
+    private fun candidate(tokens: List<Token>) = Candidate(
+        tokens.joinToString("") { it.surface }, tokens.joinToString("") { it.reading }, tokens.firstOrNull { it.lang != Lang.OTHER }?.lang ?: Lang.OTHER,
+        tokens.first().lid, tokens.last().rid, tokens.flatMap { it.parts },
+    )
+
+    /** Other ways to write the characters [start, end), which are whole words of [conversion]. Best first. The words around them stay as they are. */
+    fun candidates(input: ConverterInput, conversion: Conversion, start: Int, end: Int, max: Int = 40): List<Candidate> {
+        val place = Around(input, conversion, start, end)
+        val shown = candidate(place.tokens)
+        val pieces = pieces(place.tokens)
+        val ways = place.ways(if (pieces.size == 1) max else MIXED)
+        val out = LinkedHashMap<String, Candidate>()
+        // What is shown now comes first, also when a word near it decided it.
+        out[shown.surface] = shown
+        fun offer(c: Candidate) { out.putIfAbsent(c.surface, c) }
+        if (pieces.size == 1) ways.forEach { offer(it.candidate) }
+        else {
+            // One word where several were found is a likely mistake, so it comes first.
+            val cuts = pieces.drop(1).map { it.first().start }
+            ways.filter { w -> cuts.any(w::crosses) }.take(WIDE).forEach { offer(it.candidate) }
+            ways.take(NEXT).forEach { offer(it.candidate) }
+            asOne(place.input, place.tokens).forEach(::offer)
+            ways.forEach { offer(it.candidate) }
+            // Then each piece by itself, so that nothing can only be reached by choosing a smaller part.
+            val each = pieces.map { p -> candidates(input, conversion, p.first().start, p.last().end, PER_PIECE).drop(1) }
+            for (r in 0 until PER_PIECE) for ((k, others) in each.withIndex()) {
+                val c = others.getOrNull(r) ?: continue
+                val parts = c.parts.ifEmpty { listOf(Part(c.surface, c.reading, c.lang, functional = false)) }
+                val changed = Token(pieces[k].first().start, pieces[k].last().end, c.surface, c.reading, c.lang, c.lid, c.rid, parts)
+                offer(candidate(pieces.withIndex().flatMap { (i, p) -> if (i == k) listOf(changed) else p }))
             }
         }
-        addPlainForms(open, segment, out)
-        // What is shown now comes first, also when a word near it decided it.
-        val shown = out.remove(segment.surface) ?: return out.values.toList()
-        return listOf(shown) + out.values
+        addPlainForms(place.input, start, end, out)
+        return out.values.toList()
+    }
+
+    /** Ways to write the characters [start, end) in which one word goes over [at], when they cost about as much as what is shown. */
+    fun spanning(input: ConverterInput, conversion: Conversion, start: Int, end: Int, at: Int, max: Int = 2): List<Candidate> {
+        val place = Around(input, conversion, start, end)
+        val shown = place.tokens.joinToString("") { it.surface }
+        return place.ways(max, at, SPAN_LIMIT).map { it.candidate }.filter { it.surface != shown }
+    }
+
+    /** The parts of the characters [start, end) that have a word of their own to choose, as ranges. */
+    fun pieces(conversion: Conversion, start: Int, end: Int): List<Range> =
+        pieces(conversion.tokens.filter { it.start >= start && it.end <= end }).map { Range(it.first().start, it.last().end) }
+
+    /** [tokens] as one new word, in hiragana and in katakana, with the endings as they are. */
+    private fun asOne(input: ConverterInput, tokens: List<Token>): List<Candidate> {
+        val tail = tokens.takeLastWhile { it.functional && it.lang == Lang.JA }
+        val word = tokens.dropLast(tail.size)
+        if (word.isEmpty()) return emptyList()
+        val kana = Romaji.toKana(input.text.substring(word.first().start, word.last().end).lowercase())
+        if (!kana.all { Kana.isKana(it) }) return emptyList()
+        return listOf(Kana.toKatakana(kana), kana).map { s ->
+            val part = Part(s, kana, Lang.JA, functional = false, lid = grammar.noun, rid = grammar.noun)
+            candidate(listOf(Token(word.first().start, word.last().end, s, kana, Lang.JA, grammar.noun, grammar.noun, listOf(part))) + tail)
+        }
     }
 
     /**
@@ -533,13 +662,13 @@ class Converter(
      */
     private fun limit(nodes: List<Node>): Int = when {
         nodes.size == 1 && !nodes[0].unknown -> Int.MAX_VALUE
-        nodes.none { it.unknown } && !nodes[0].functional && nodes.drop(1).all { it.functional } -> weights.inflected
+        nodes.none { it.unknown } && !nodes[0].functional && nodes.drop(1).all { it.functional || grammar.isDependent(it.lid) || grammar.isSuru(it.lid) } -> weights.inflected
         else -> weights.patchwork
     }
 
     /** Kana, and the letters as typed: always available, whatever the dictionaries say. */
-    private fun addPlainForms(input: ConverterInput, segment: Segment, out: LinkedHashMap<String, Candidate>) {
-        val typed = input.text.substring(segment.start, segment.end)
+    private fun addPlainForms(input: ConverterInput, start: Int, end: Int, out: LinkedHashMap<String, Candidate>) {
+        val typed = input.text.substring(start, end)
         val kana = Romaji.toKana(typed.lowercase())
         if (kana.all { Kana.isKana(it) }) {
             out.putIfAbsent(kana, Candidate(kana, kana, Lang.JA))
@@ -555,6 +684,18 @@ class Converter(
     }
 
     companion object {
+        /** Nouns that are taken for one compound at most. */
+        private const val MAX_NOUNS = 3
+        /** Of how many words something chosen as one may be made. */
+        private const val MAX_TOGETHER = 6
+        /** Candidates for a segment of several pieces: single words, the next best ones, all of the best ones, and those of each piece. */
+        private const val WIDE = 3
+        private const val NEXT = 5
+        private const val MIXED = 12
+        private const val PER_PIECE = 15
+        /** How much more a word that goes over the edge of a segment may cost than what is shown. */
+        private const val SPAN_LIMIT = 1500
+        private val ADNOMINAL = setOf("の", "な")
         private const val MAX_WORD = 40
         /** How many words back a pair is looked for. */
         private const val REACH = 3

@@ -378,10 +378,10 @@ class ComposerTest {
         type("ha")
         assertEquals("行きの雨は", editor.composing)
         composer.focus(0)
-        composer.decide(composer.candidates.indexOfFirst { it.text == "学校" })
+        composer.decide(composer.candidates.indexOfFirst { it.text == "学校の" })
         assertEquals("学校の雨は", editor.composing)
         assertEquals("雨は", editor.active)
-        composer.decide(composer.candidates.indexOfFirst { it.text == "腕" })
+        composer.decide(composer.candidates.indexOfFirst { it.text == "腕は" })
         assertEquals("学校の腕は", editor.committed.toString())
     }
 

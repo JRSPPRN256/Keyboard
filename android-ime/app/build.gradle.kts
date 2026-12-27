@@ -10,8 +10,8 @@ android {
         applicationId = "app.nazori.ime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 24
-        versionName = "0.3.3"
+        versionCode = 25
+        versionName = "0.3.4"
     }
 
     buildTypes {

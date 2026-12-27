@@ -99,10 +99,18 @@ class UserWords(private val file: File) {
     private fun save() = file.writeAtomically(words.joinToString("") { "${it.reading}\t${it.surface}\n" })
 }
 
+/**
+ * Several words that the user chose as one, or a word that is in no dictionary. [lid] and [rid] are the parts of speech at its edges.
+ * [cost] is what its reading costs without it.
+ */
+class Phrase(val reading: String, val surface: String, val lid: Int, val rid: Int, val cost: Int, val count: Int)
+
 /** What the user picked before, so that it comes first the next time. Stays on the device. */
 class History(private val file: File?) {
     private val counts = LinkedHashMap<Pair<String, String>, Int>()
     private val pairs = LinkedHashSet<Pair<String, String>>()
+    /** By reading. Only the last choice for a reading is kept. */
+    private val phrases = LinkedHashMap<String, Phrase>()
 
     init {
         if (file != null && file.exists()) file.readLines().forEach { line ->
@@ -110,6 +118,10 @@ class History(private val file: File?) {
             val n = p.getOrNull(2)?.toIntOrNull()
             if (p.size == 3 && n != null) counts[p[0] to p[1]] = n
             if (p.size == 2) pairs.add(p[0] to p[1])
+            if (p.size == 6) {
+                val (count, lid, rid, cost) = p.drop(2).map { it.toIntOrNull() ?: return@forEach }
+                phrases[p[0]] = Phrase(p[0], p[1], lid, rid, cost, count)
+            }
         }
     }
 
@@ -129,25 +141,39 @@ class History(private val file: File?) {
         while (pairs.size > MAX) pairs.remove(pairs.first())
     }
 
+    fun recordPhrase(reading: String, surface: String, lid: Int, rid: Int, cost: Int) {
+        val old = phrases.remove(reading)?.takeIf { it.surface == surface }
+        phrases[reading] = Phrase(reading, surface, lid, rid, cost, minOf((old?.count ?: 0) + 1, 100))
+        while (phrases.size > MAX_PHRASES) phrases.remove(phrases.keys.first())
+    }
+
+    /** Returns false when there was none for [reading]. */
+    fun removePhrase(reading: String): Boolean = phrases.remove(reading) != null
+
+    fun phrases(): Collection<Phrase> = phrases.values
+
     fun entries(): Map<Pair<String, String>, Int> = counts
 
     fun pairs(): Set<Pair<String, String>> = pairs
 
     fun save() {
-        // A word has a count after it. A pair does not.
+        // A word has a count after it. A pair does not. A phrase has more than a count.
         file?.writeAtomically(
-            counts.entries.joinToString("") { (k, n) -> "${k.first}\t${k.second}\t$n\n" } + pairs.joinToString("") { "${it.first}\t${it.second}\n" },
+            counts.entries.joinToString("") { (k, n) -> "${k.first}\t${k.second}\t$n\n" } + pairs.joinToString("") { "${it.first}\t${it.second}\n" } +
+                phrases.values.joinToString("") { "${it.reading}\t${it.surface}\t${it.count}\t${it.lid}\t${it.rid}\t${it.cost}\n" },
         )
     }
 
     fun clear() {
         counts.clear()
         pairs.clear()
+        phrases.clear()
         file?.delete()
     }
 
     companion object {
         private const val MAX = 3000
+        private const val MAX_PHRASES = 500
 
         fun bonus(count: Int): Int = minOf(4000, 1500 + 500 * count)
     }

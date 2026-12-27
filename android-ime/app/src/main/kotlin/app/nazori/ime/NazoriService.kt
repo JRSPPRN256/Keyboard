@@ -44,6 +44,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
     private var bar: CandidateBar? = null
     private var register: View? = null
     private var undoButton: View? = null
+    private var rangeButton: View? = null
     private var pasteButton: View? = null
     private var expandButton: TextView? = null
     private var candidatePanel: ScrollView? = null
@@ -168,6 +169,15 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
             minWidth = (56 * resources.displayMetrics.density).toInt()
             setOnClickListener { undoLast() }
         }.also { this.undoButton = it }
+        val range = TextView(this).apply {
+            setText(R.string.bar_range)
+            contentDescription = getString(R.string.bar_range_description)
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
+            setTextColor(getColor(R.color.key_accent))
+            minWidth = (48 * resources.displayMetrics.density).toInt()
+            setOnClickListener { act { it.resize() } }
+        }.also { this.rangeButton = it }
         // The shortcuts give way to the predictions after a commit, so this one gets a place of its own then.
         val paste = TextView(this).apply {
             text = "📋"
@@ -220,6 +230,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         val top = LinearLayout(this).apply {
             addView(bar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(undo, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
+            addView(range, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
             addView(paste, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
             addView(register, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
             addView(expand, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
@@ -343,7 +354,8 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
             return
         }
         when {
-            from >= 0 && newStart == newEnd && newStart in from until to -> { c.focus(newStart - from); refreshBar() }
+            // A second tap on the same place means something else than the first, so only a cursor that moved counts.
+            from >= 0 && newStart == newEnd && newStart in from until to -> if (newStart != oldStart || newEnd != oldEnd) { c.focus(newStart - from); refreshBar() }
             from >= 0 && newStart == newEnd && newStart == to -> Unit
             // The app moved the cursor or removed the text. An older report can arrive late, so look before giving up.
             else -> {
@@ -619,7 +631,9 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         val composing = c != null && !c.isEmpty
         val typing = composing || rawCandidates.isNotEmpty()
         register?.visibility = if (composing && !readingOnly && !addressField) View.VISIBLE else View.GONE
-        undoButton?.visibility = if (lastUndo != null) View.VISIBLE else View.GONE
+        // There is nothing to take back while something else is being typed.
+        undoButton?.visibility = if (lastUndo != null && !composing) View.VISIBLE else View.GONE
+        rangeButton?.visibility = if (composing && c!!.isResizable) View.VISIBLE else View.GONE
         // With nothing being typed, the candidates are predictions after the last commit.
         val predicting = !composing && c != null && c.candidates.isNotEmpty() && rawCandidates.isEmpty()
         pasteButton?.visibility = if (predicting) View.VISIBLE else View.GONE

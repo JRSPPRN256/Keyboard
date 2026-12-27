@@ -54,6 +54,8 @@
 
     <string name="bar_register">登録</string>
     <string name="bar_register_description">入力中の言葉をユーザー辞書に登録する</string>
+    <string name="bar_range">範囲</string>
+    <string name="bar_range_description">一緒に変換する範囲を変える</string>
     <string name="bar_undo">↶戻す</string>
     <string name="bar_undo_description">直前の確定やペーストを取り消す</string>
     <string name="bar_expand">変換候補を一覧で大きく表示する</string>

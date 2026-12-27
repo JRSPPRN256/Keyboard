@@ -9,7 +9,10 @@ object Fixture {
     const val NUMBER = 5
     const val COUNTER = 6
     const val PREFIX = 7
-    private const val SIZE = 8
+    const val SURU = 8
+    const val DEPENDENT = 9
+    const val TIME = 10
+    private const val SIZE = 11
 
     val grammar = Grammar.build(
         SIZE, NOUN, NUMBER, 0, NOUN,
@@ -17,6 +20,10 @@ object Fixture {
             when (it) {
                 PARTICLE, AUX, COUNTER -> Grammar.FUNCTIONAL.toByte()
                 PREFIX -> Grammar.PREFIX.toByte()
+                NOUN -> Grammar.NOUN.toByte()
+                TIME -> (Grammar.NOUN or Grammar.TIME).toByte()
+                SURU -> Grammar.SURU.toByte()
+                DEPENDENT -> Grammar.DEPENDENT.toByte()
                 else -> 0
             }
         },
@@ -51,6 +58,9 @@ object Fixture {
         JaWord("に", PARTICLE, PARTICLE, 850, "に"), JaWord("と", PARTICLE, PARTICLE, 950, "と"),
         JaWord("いき", VERB, VERB, 4000, "行き"), JaWord("まし", AUX, AUX, 800, "まし"), JaWord("た", AUX, AUX, 500, "た"),
         JaWord("がつ", COUNTER, COUNTER, 1500, "月"), JaWord("お", PREFIX, PREFIX, 2000, "お"),
+        JaWord("し", SURU, SURU, 1000, "し"), JaWord("こと", DEPENDENT, DEPENDENT, 1500, "こと"), JaWord("らいしゅう", TIME, TIME, 4000, "来週"),
+        noun("ひと", "人", 3000), noun("ひと", "一", 5000), noun("たんご", "単語", 4500), noun("たんご", "端午", 5000),
+        noun("ひとり", "一人", 4000), noun("たび", "旅", 3000), noun("ひとりたび", "壱人旅", 13500), noun("はたび", "旗日", 3300),
     )
 
     val english = listOf(
