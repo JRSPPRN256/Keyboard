@@ -580,9 +580,11 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         val typing = composing || rawCandidates.isNotEmpty()
         register?.visibility = if (composing && !readingOnly && !addressField) View.VISIBLE else View.GONE
         undoButton?.visibility = if (lastUndo != null) View.VISIBLE else View.GONE
+        // With nothing being typed, the candidates are predictions after the last commit.
+        val predicting = !composing && c != null && c.candidates.isNotEmpty() && rawCandidates.isEmpty()
         val texts = when {
             rawCandidates.isNotEmpty() -> rawCandidates
-            composing -> c!!.candidates.map { it.text }
+            composing || predicting -> c!!.candidates.map { it.text }
             else -> emptyList()
         }
         val selected = if (rawCandidates.isNotEmpty()) 0 else c?.selected ?: -1
@@ -596,7 +598,7 @@ class NazoriService : InputMethodService(), KeyboardView.Listener, Editor {
         if (expanded) buildCandidateGrid(texts, selected)
         when {
             rawCandidates.isNotEmpty() -> bar.showCandidates(rawCandidates, 0)
-            composing -> bar.showCandidates(c!!.candidates.map { it.text }, c.selected)
+            composing || predicting -> bar.showCandidates(c!!.candidates.map { it.text }, c.selected)
             Engines.state == Engines.State.Loading -> bar.showMessage(getString(R.string.bar_loading))
             Engines.state == Engines.State.Failed -> bar.showMessage(getString(R.string.bar_failed))
             else -> bar.showShortcuts(listOf(

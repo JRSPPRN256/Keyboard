@@ -170,6 +170,54 @@ class Engine(data: EngineData, private val history: History = History(null)) {
     fun decode(xs: FloatArray, ys: FloatArray, count: Int, keys: KeyGeometry, context: Lang): List<SwipeGuess> =
         decoder.decode(xs, ys, count, keys, context) { _, text -> (traceBonus[text] ?: 0) / 500f * 0.8f }
 
+    /** A word that may follow what was just committed. [rid] is its part of speech, for the next round. */
+    class Prediction(val surface: String, val reading: String, val rid: Int, val lang: Lang, internal val lid: Int = -1, internal val cost: Int = 0)
+
+    /** Particles, auxiliary verbs and suffixes of the general dictionary, cheapest per surface. */
+    private val functional: List<Prediction> by lazy {
+        val best = HashMap<String, Pair<Int, Prediction>>()
+        for (r in 0 until system.readings) {
+            val reading = system.reading(r)
+            if (reading.length > 4) continue
+            for (e in system.entryStart(r) until system.entryStart(r + 1)) {
+                if (!grammar.isFunctional(system.lid(e))) continue
+                val surface = system.surface(r, e)
+                if (surface.length > 4) continue
+                val cost = system.cost(e)
+                val old = best[surface]
+                if (old == null || cost < old.first) {
+                    best[surface] = cost to Prediction(surface, reading, system.rid(e), Lang.JA, system.lid(e), cost)
+                }
+            }
+        }
+        best.values.map { it.second }
+    }
+
+
+    /**
+     * What is likely to come after a word whose part of speech is [rid]: the particles and
+     * endings that attach to it, cheapest connection first. After English, common next words.
+     */
+    fun predict(rid: Int, lang: Lang, max: Int = 12): List<Prediction> {
+        if (lang == Lang.EN) {
+            return listOf("the", "to", "and", "is", "a", "in", "of", "for", "with", "on", "I", "you")
+                .filter { isEnglish(it.lowercase()) }
+                .map { Prediction(it, it, grammar.english, Lang.EN) }
+                .take(max)
+        }
+        if (lang != Lang.JA || rid <= 0) return emptyList()
+        val scored = functional
+            .map { p -> (grammar.cost(rid, p.lid) + p.cost) to p }
+            .filter { grammar.cost(rid, it.second.lid) < 6000 }
+            .sortedBy { it.first }
+        if (scored.isEmpty()) return emptyList()
+        val limit = scored.first().first + 3500
+        val seen = HashSet<String>()
+        return scored.filter { it.first <= limit && seen.add(it.second.surface) }
+            .map { it.second }.take(max)
+    }
+
+
     companion object {
         private const val USER_ENGLISH_COST = 2500
         private const val USER_COST = 5000

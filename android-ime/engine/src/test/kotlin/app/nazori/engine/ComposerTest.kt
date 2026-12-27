@@ -231,6 +231,20 @@ class ComposerTest {
         assertTrue(UserWords(f).all().isEmpty())
     }
 
+    @Test fun predictionsFollowCommit() {
+        type("kyou")
+        composer.commit()
+        assertEquals("今日", editor.committed.toString())
+        val predicted = composer.candidates.map { it.text }
+        assertTrue(predicted.toString(), "は" in predicted)
+        // Picking a prediction writes it at once.
+        composer.pick(predicted.indexOf("は"))
+        assertEquals("今日は", editor.committed.toString())
+        // Typing replaces predictions.
+        composer.letter('a')
+        assertTrue(composer.candidates.none { it.text == "。" })
+    }
+
     @Test fun rejectsBadUserWords() {
         assertEquals(null, UserWord.of("", "x"))
         assertEquals(null, UserWord.of("漢字", "x"))

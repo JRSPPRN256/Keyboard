@@ -163,7 +163,11 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         add(Kind.ENTER, enterLabel, 8.2f, 3, 1.8f)
         for (k in out) k.rect.set(k.x * keyWidth, k.y * rowHeight, (k.x + k.w) * keyWidth, (k.y + 1) * rowHeight)
         keys = out
-        geometry = KeyLayout.SWIPE.geometry(keyWidth, rowHeight)
+        geometry = KeyLayout.SWIPE.geometry(keyWidth, rowHeight).apply {
+            // The comma key in the bottom row: tracing through it means the long vowel mark.
+            longVowelX = 2.0f * keyWidth
+            longVowelY = 3.5f * rowHeight
+        }
         invalidate()
     }
 
@@ -318,7 +322,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             }
             return
         }
-        val letter = key.kind == Kind.CHAR && page == Page.LETTERS
+        val letter = page == Page.LETTERS && (key.kind == Kind.CHAR ||
+            key.kind == Kind.PUNCTUATION && key.label[0] == punctuation.comma)
         if (!traceOn && letter) {
             val away = hypot(x - xs[0], y - ys[0])
             // A finger can roll within a key while tapping.

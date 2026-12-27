@@ -32,6 +32,9 @@ internal sealed interface Pick {
 
     /** Another reading of the last trace. */
     class Retrace(val guess: SwipeGuess) : Pick
+
+    /** A word predicted after a commit. Picking it writes it and predicts again. */
+    class Predict(val prediction: Engine.Prediction) : Pick
 }
 
 /**
@@ -99,6 +102,7 @@ class Composer(private val engine: Engine, private val editor: Editor) {
 
     /** Adds a tapped key. `-` is the long vowel mark. Digits and symbols are kept as they are. */
     fun letter(c: Char) {
+        choices = emptyList()
         val last = pieces.lastOrNull()
         when {
             !Converter.isLetter(c) && c != '-' -> pieces.add(Piece(c.toString(), SpanKind.LITERAL))
@@ -110,6 +114,7 @@ class Composer(private val engine: Engine, private val editor: Editor) {
 
     /** Adds the best of [guesses], which come from [Engine.decode]. [shift] capitalises an English word. */
     fun trace(guesses: List<SwipeGuess>, shift: Boolean = false) {
+        choices = emptyList()
         if (readingOnly) {
             pieces.add(piece(guesses.firstOrNull { it.lang == Lang.JA } ?: return, guesses.filter { it.lang == Lang.JA }, false))
             update()
@@ -134,7 +139,7 @@ class Composer(private val engine: Engine, private val editor: Editor) {
 
     /** Returns false when there is nothing being typed, so the caller writes the space itself. */
     fun space(): Boolean {
-        if (isEmpty) return false
+        if (isEmpty) { choices = emptyList(); return false }
         if (selected < 0 && endsInEnglish()) {
             pieces.add(Piece(" ", SpanKind.LITERAL))
             update()
@@ -158,15 +163,18 @@ class Composer(private val engine: Engine, private val editor: Editor) {
 
     /** Writes [mark] (`,` or `.`) in the style that fits the text, and commits. Other marks are written as they are. */
     fun punctuate(mark: Char) {
+        choices = emptyList()
         val style = if (context() == Lang.EN) PunctuationStyle.HALF else punctuation
         val c = when (mark) { ',' -> style.comma; '.' -> style.period; else -> mark }
         commit()
+        choices = emptyList()
         editor.commit(c.toString())
     }
 
     /** Returns false when there is nothing to delete here. */
     fun backspace(): Boolean {
-        val last = pieces.lastOrNull() ?: return false
+        val last = pieces.lastOrNull()
+        if (last == null) { choices = emptyList(); return false }
         if (selected >= 0) {
             // First undo the choice.
             pins.removeAll { it.start < activeEnd() && it.end > activeStart() }
@@ -185,8 +193,24 @@ class Composer(private val engine: Engine, private val editor: Editor) {
             engine.record(Token(p.start, p.end, p.choice.surface, p.choice.reading, p.choice.lang, 0, 0))
         }
         val text = composing
+        val last = conversion.segments.lastOrNull { it.lang != Lang.OTHER }
+            ?.tokens?.lastOrNull { it.lang != Lang.OTHER }
         clear()
         editor.commit(text)
+        if (last != null && !readingOnly) showPredictions(last.rid, last.lang)
+    }
+
+    /** After a commit, offers what may come next. Typing anything replaces these. */
+    private fun showPredictions(rid: Int, lang: Lang) {
+        val predicted = engine.predict(rid, lang).map { Choice(it.surface, Pick.Predict(it)) }
+        choices = if (lang == Lang.JA && predicted.isNotEmpty()) {
+            // Punctuation belongs among the choices, a little way in.
+            val marks = listOf(punctuation.period, punctuation.comma).map { mark ->
+                Choice(mark.toString(), Pick.Predict(Engine.Prediction(mark.toString(), "", 0, Lang.OTHER)))
+            }
+            predicted.take(4) + marks + predicted.drop(4)
+        } else predicted
+        selected = -1
     }
 
     /** Forgets the text being typed without writing it. */
@@ -266,6 +290,13 @@ class Composer(private val engine: Engine, private val editor: Editor) {
                 active = conversion.segments.indexOfFirst { it.start <= start && start < it.end }.coerceAtLeast(0)
                 selected = index
                 show()
+            }
+            is Pick.Predict -> {
+                if (!isEmpty) return
+                val prediction = p.prediction
+                choices = emptyList()
+                editor.commit(prediction.surface)
+                if (prediction.lang != Lang.OTHER) showPredictions(prediction.rid, prediction.lang)
             }
             is Pick.Retrace -> {
                 val last = pieces.removeAt(pieces.lastIndex)

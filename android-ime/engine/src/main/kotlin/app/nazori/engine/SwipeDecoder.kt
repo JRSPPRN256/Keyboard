@@ -50,11 +50,137 @@ class SwipeDecoder(
         bonus: (Lang, String) -> Float = { _, _ -> 0f },
     ): List<SwipeGuess> {
         if (count < 2) return emptyList()
-        val trace = Trace.of(xs, ys, count, keys)
+        // A trace through the comma key below the letters means the long vowel mark:
+        // those points are taken out of the shape, and where they fell along the trace
+        // decides which syllable the mark follows.
+        val marks = longVowelMarks(xs, ys, count, keys)
+        val kept = if (marks.isEmpty()) null else keptPoints(xs, ys, count, keys)
+        val useXs = kept?.first ?: xs
+        val useYs = kept?.second ?: ys
+        val useCount = kept?.first?.size ?: count
+        if (useCount < 2) {
+            return if (marks.isEmpty()) emptyList()
+            else listOf(SwipeGuess(Lang.JA, "ー".repeat(marks.size), 0f, 0f))
+        }
+        val trace = Trace.of(useXs, useYs, useCount, keys)
         if (trace.size < 2) return emptyList()
-        return Search(trace, context, leftRid).run()
+        // The detour to the comma key stretches the trace and bends it off the
+        // lines between letters, so those two costs are loosened when it was visited.
+        val w = if (marks.isEmpty()) weights else SwipeWeights(
+            keySigma = 0.6f, endSigma = weights.endSigma,
+            lineSigma = weights.lineSigma, lineWeight = 0.05f, lineCap = weights.lineCap,
+            lengthSigma = 1.2f, lengthSlack = 0.3f,
+            language = weights.language, otherLanguage = weights.otherLanguage,
+            englishAtStart = weights.englishAtStart,
+        )
+        var guesses = Search(trace, context, leftRid, w, marks.isNotEmpty()).run()
             .map { SwipeGuess(it.lang, it.text, it.score - bonus(it.lang, it.text), it.shape) }
-            .sortedBy { it.score }.take(max)
+        if (marks.isNotEmpty()) guesses = applyLongVowels(guesses, marks)
+        return guesses.sortedBy { it.score }.take(max)
+    }
+
+    /** Whether a point is on the comma key: its rectangle, a little widened sideways. */
+    private fun onLongVowelKey(x: Float, y: Float, keys: KeyGeometry): Boolean {
+        if (keys.longVowelX.isNaN() || keys.longVowelY.isNaN()) return false
+        return kotlin.math.abs(x - keys.longVowelX) < keys.unit * 0.55f &&
+            y > keys.longVowelY - keys.unit * 0.55f
+    }
+
+    /**
+     * Where the trace went through the comma key, as fractions of its length, one per visit.
+     * A visit must reach near the centre of the key, so brushing the bottom row does not count.
+     */
+    private fun longVowelMarks(xs: FloatArray, ys: FloatArray, count: Int, keys: KeyGeometry): List<Float> {
+        if (keys.longVowelX.isNaN()) return emptyList()
+        val along = FloatArray(count)
+        for (i in 1 until count) along[i] = along[i - 1] + hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
+        val total = along[count - 1]
+        if (total <= 0f) return emptyList()
+        val marks = ArrayList<Float>()
+        var i = 0
+        while (i < count) {
+            if (!onLongVowelKey(xs[i], ys[i], keys)) { i++; continue }
+            var j = i
+            var nearest = i
+            var nearestDistance = Float.MAX_VALUE
+            while (j < count && onLongVowelKey(xs[j], ys[j], keys)) {
+                val d = hypot(xs[j] - keys.longVowelX, ys[j] - keys.longVowelY)
+                if (d < nearestDistance) { nearestDistance = d; nearest = j }
+                j++
+            }
+            if (nearestDistance < keys.unit * 0.45f) marks.add(along[nearest] / total)
+            i = j
+        }
+        return marks
+    }
+
+    /** The trace with the points on the comma key removed, so the detour does not bend the shape. */
+    private fun keptPoints(xs: FloatArray, ys: FloatArray, count: Int, keys: KeyGeometry): Pair<FloatArray, FloatArray> {
+        val x = ArrayList<Float>()
+        val y = ArrayList<Float>()
+        for (i in 0 until count) if (!onLongVowelKey(xs[i], ys[i], keys)) { x.add(xs[i]); y.add(ys[i]) }
+        return x.toFloatArray() to y.toFloatArray()
+    }
+
+    /**
+     * Scores guesses against the long vowel marks the finger made. A reading whose marks fall
+     * after the same syllables is preferred, one without them is pushed down, and a reading
+     * with the marks inserted where the finger went is offered even if no word has them there.
+     */
+    private fun applyLongVowels(guesses: List<SwipeGuess>, marks: List<Float>): List<SwipeGuess> {
+        val out = ArrayList<SwipeGuess>()
+        for (g in guesses) {
+            if (g.lang != Lang.JA) {
+                out.add(SwipeGuess(g.lang, g.text, g.score + 3f * marks.size, g.shape))
+                continue
+            }
+            val syllables = syllableEnds(g.text)
+            if (syllables.isEmpty()) { out.add(g); continue }
+            val wanted = marks.map { (it * syllables.size).toInt().coerceIn(0, syllables.size - 1) + 1 }
+            val present = longVowelAfter(g.text)
+            var score = g.score
+            for (w in wanted) score += if (w in present) -2.5f else 2.5f
+            for (p in present) if (p !in wanted) score += 1f
+            out.add(SwipeGuess(g.lang, g.text, score, g.shape))
+            val missing = wanted.filter { it !in present }.distinct()
+            if (missing.isNotEmpty()) {
+                val text = StringBuilder(g.text)
+                for (w in missing.sortedDescending()) text.insert(syllables[w - 1], 'ー')
+                out.add(SwipeGuess(g.lang, text.toString(), g.score + 0.5f, g.shape))
+            }
+        }
+        val best = HashMap<String, SwipeGuess>()
+        for (g in out) {
+            val old = best[g.text]
+            if (old == null || g.score < old.score) best[g.text] = g
+        }
+        return best.values.toList()
+    }
+
+    /** End index of each syllable of a kana reading; small kana and the long vowel mark stay with theirs. */
+    private fun syllableEnds(reading: String): List<Int> {
+        val ends = ArrayList<Int>()
+        for ((i, c) in reading.withIndex()) {
+            if (c in "ぁぃぅぇぉゃゅょゎー") {
+                if (ends.isNotEmpty()) ends[ends.lastIndex] = i + 1
+            } else if (Kana.isKana(c)) ends.add(i + 1)
+            else return emptyList()
+        }
+        return ends
+    }
+
+    /** Syllable numbers (from 1) that a long vowel mark follows in [reading]. */
+    private fun longVowelAfter(reading: String): List<Int> {
+        val out = ArrayList<Int>()
+        var syllable = 0
+        for (c in reading) {
+            when {
+                c == 'ー' -> if (syllable > 0) out.add(syllable)
+                c in "ぁぃぅぇぉゃゅょゎ" -> Unit
+                Kana.isKana(c) -> syllable++
+            }
+        }
+        return out
     }
 
     /** The trace as evenly spaced points, with the cost tables that depend only on the trace and the keys. */
@@ -127,7 +253,12 @@ class SwipeDecoder(
         val after = arrayOfNulls<FloatArray>(26)
     }
 
-    private inner class Search(val trace: Trace, val context: Lang, val leftRid: Int) {
+    private inner class Search(
+        val trace: Trace, val context: Lang, val leftRid: Int,
+        private val w: SwipeWeights = weights,
+        /** The trace visited the comma key, so it may end away from the last letter. */
+        private val endAnywhere: Boolean = false,
+    ) {
         private val size = trace.size
         private val best = HashMap<String, SwipeGuess>()
         private var bestScore = INFINITE
@@ -137,7 +268,6 @@ class SwipeDecoder(
         private val leastAfter = arrayOfNulls<FloatArray>(26)
 
         fun run(): List<SwipeGuess> {
-            val w = weights
             val ja = if (context == Lang.EN) w.otherLanguage else 0f
             val en = when (context) { Lang.JA -> w.otherLanguage; Lang.EN -> 0f; Lang.OTHER -> w.englishAtStart }
             if (endings != null && japanese.isNotEmpty()) runs = Endings(endings).find()
@@ -146,11 +276,11 @@ class SwipeDecoder(
             return best.values.filter { it.score <= bestScore + MARGIN }
         }
 
-        private fun language(cost: Int): Float = weights.language * cost / NAT
+        private fun language(cost: Int): Float = w.language * cost / NAT
 
         /** Cost of a trace that is longer or shorter than the path between the keys. */
         private fun lengthCost(path: Float): Float {
-            val off = (trace.length - path) / (weights.lengthSigma + weights.lengthSlack * path)
+            val off = (trace.length - path) / (w.lengthSigma + w.lengthSlack * path)
             return off * off / 2
         }
 
@@ -212,7 +342,7 @@ class SwipeDecoder(
                 }
                 var lowest = INFINITE
                 for (i in 0 until count) {
-                    at[i] = trace.hit(key[i].toInt(), weights)[0]
+                    at[i] = trace.hit(key[i].toInt(), w)[0]
                     lowest = min(lowest, at[i] + ahead[i])
                 }
                 for (t in 0 until size) {
@@ -228,9 +358,9 @@ class SwipeDecoder(
                         } else {
                             val from = at[p]
                             if (from >= INFINITE && left[i] >= INFINITE) { at[i] = INFINITE; i++; continue }
-                            val line = trace.line(key[p].toInt(), k, weights)
+                            val line = trace.line(key[p].toInt(), k, w)
                             // Two neighbouring keys can share one point when the trace is short.
-                            at[i] = min(left[i] + line[t], from) + trace.hit(k, weights)[t]
+                            at[i] = min(left[i] + line[t], from) + trace.hit(k, w)[t]
                             left[i] = min(left[i], from - line[t + 1])
                             val moving = left[i] + line[t + 1] + ahead[i]
                             if (moving > limit) left[i] = INFINITE else if (moving < lowest) lowest = moving
@@ -256,7 +386,11 @@ class SwipeDecoder(
                 val drawn = at[i]
                 val k = key[i].toInt()
                 val after = if (src.lang == Lang.JA && runs.isNotEmpty()) leastAfter(k)[t] else INFINITE
-                val whole = if (t == size - 1) drawn + lengthCost(path[i]) else INFINITE
+                val whole = when {
+                    t == size - 1 -> drawn + lengthCost(path[i])
+                    endAnywhere -> drawn + lengthCost(path[i]) + (size - 1 - t) * 0.15f
+                    else -> INFINITE
+                }
                 if (min(whole, drawn + after) + ahead[i] > bestScore + MARGIN) return
                 for (w in first until last) {
                     val rid = trie.rid(w)
@@ -306,7 +440,7 @@ class SwipeDecoder(
             fun after(k: Int): FloatArray = after[k] ?: FloatArray(size).also {
                 if (k == key) {
                     // The same key ends the word and starts the ending: the finger does not move.
-                    val hit = trace.hit(k, weights)
+                    val hit = trace.hit(k, w)
                     for (t in 0 until size) it[t] = row[t] - hit[t]
                 } else stepBack(row, it, k, key, hits = false)
                 after[k] = it
@@ -315,8 +449,8 @@ class SwipeDecoder(
 
         /** Fills [into] with the cost from being at key [a], when [from] is that from key [b]. Returns its lowest value. */
         private fun stepBack(from: FloatArray, into: FloatArray, a: Int, b: Int, hits: Boolean): Float {
-            val hit = trace.hit(a, weights)
-            val line = trace.line(a, b, weights)
+            val hit = trace.hit(a, w)
+            val line = trace.line(a, b, w)
             var arrive = INFINITE
             var lowest = INFINITE
             for (t in size - 1 downTo 0) {
@@ -374,7 +508,7 @@ class SwipeDecoder(
                     if (trace.keyX[key].isNaN()) continue
                     if (next == null) {
                         back[1].fill(INFINITE)
-                        back[1][size - 1] = trace.hit(key, weights)[size - 1]
+                        back[1][size - 1] = trace.hit(key, w)[size - 1]
                         visit(c, 1, key, 0f, back[1][size - 1])
                     } else if (key == next.key) {
                         next.row.copyInto(back[1])
